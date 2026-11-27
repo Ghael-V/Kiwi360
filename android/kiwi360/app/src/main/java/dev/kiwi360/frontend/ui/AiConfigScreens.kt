@@ -262,15 +262,12 @@ private fun check(
     Checked(entry, value, now, change.reason, change.experimental || entry.isRisky)
 }.distinctBy { it.entry.key }
 
-/**
- * What the feature sends and keeps, in Spanish or English. For now this is the Lemon project's
- * page: the same server answers every app.
- */
+/** What the feature sends and keeps, on kiwi360.org, in Spanish or English. */
 private fun openPrivacy(context: Context) {
     val url = if (Locale.getDefault().language == "es") {
-        "https://lemon-emu.org/es/privacidad-ia.html"
+        "https://kiwi360.org/es/privacidad-ia.html"
     } else {
-        "https://lemon-emu.org/privacy-ai.html"
+        "https://kiwi360.org/privacy-ai.html"
     }
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
