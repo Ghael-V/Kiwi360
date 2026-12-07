@@ -468,6 +468,7 @@
     <string name="xbox_code_desc">Abre %1$s, inicia sesión y escribe este código (se copia al abrir la página):</string>
     <string name="xbox_open_page">Abrir la página de Microsoft</string>
     <string name="xbox_copy_code">Copiar el código</string>
+    <string name="xbox_scan_qr">O escanéalo con el móvil para abrir allí la página.</string>
     <string name="xbox_code_copied">Código copiado</string>
     <string name="xbox_waiting">Esperando a que inicies sesión…</string>
     <string name="xbox_loading">Conectando con Xbox…</string>

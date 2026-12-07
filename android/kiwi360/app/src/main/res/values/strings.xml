@@ -468,6 +468,7 @@
     <string name="xbox_code_desc">Open %1$s, sign in, and enter this code (it is copied when you open the page):</string>
     <string name="xbox_open_page">Open Microsoft\'s page</string>
     <string name="xbox_copy_code">Copy the code</string>
+    <string name="xbox_scan_qr">Or scan it with your phone to open the page there.</string>
     <string name="xbox_code_copied">Code copied</string>
     <string name="xbox_waiting">Waiting for you to sign in…</string>
     <string name="xbox_loading">Connecting to Xbox…</string>

@@ -11,8 +11,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -132,10 +135,20 @@ internal fun XboxScreen(state: AppState) {
                 is XboxStage.Code -> {
                     item { Paragraph(stringResource(R.string.xbox_code_desc, current.code.verificationUri)) }
                     item {
-                        Text(
-                            current.code.userCode, color = Kiwi.Ink, fontSize = 44.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(vertical = 6.dp),
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                            Text(
+                                current.code.userCode, color = Kiwi.Ink, fontSize = 44.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                            // The same page on a phone: scanned, only the code is left to type there.
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                QrCode(current.code.verificationUri, Modifier.size(132.dp))
+                                Text(
+                                    stringResource(R.string.xbox_scan_qr), color = Kiwi.InkSoft, fontSize = 14.sp,
+                                    modifier = Modifier.width(200.dp),
+                                )
+                            }
+                        }
                     }
                     item {
                         XboxTile(stringResource(R.string.xbox_open_page), Kiwi.Green, requester) {
