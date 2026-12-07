@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.util.Log
 import dev.kiwi360.frontend.xbox.XboxRemotePlay
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.AudioTrack
@@ -19,6 +20,7 @@ import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
+import org.webrtc.NetworkMonitor
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsReport
@@ -58,7 +60,7 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
     private var pc: PeerConnection? = null
     private val channels = ConcurrentHashMap<String, DataChannel>()
     private val candidates = mutableListOf<IceCandidate>()
-    private val gathered = CompletableDeferred<Unit>()
+    @Volatile private var gathered = CompletableDeferred<Unit>()
     private val connected = CompletableDeferred<Unit>()
 
     /** The H.264 profile the console chose, from its answer, for the stats line. */
@@ -81,6 +83,11 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
             .createAudioDeviceModule()
         // Receive only: no microphone is ever opened (the chat channel stays unused in F1).
         audio.setMicrophoneMute(true)
+        // WebRTC starts Android's network monitor only while a peer gathers. Started cold, it can
+        // report the Wi-Fi a moment after gathering has ended with no network at all (about one
+        // start in three on the Odin 3). Kept running for the peer's life, it knows the networks
+        // before gathering asks.
+        NetworkMonitor.getInstance().startMonitoring(context.applicationContext, "")
         factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(audio)
             // Hardware (MediaCodec) H.264 first, software fallback.
@@ -89,8 +96,37 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
             .createPeerConnectionFactory()
     }
 
-    /** Builds the peer and returns our SDP offer with the local candidates gathered for it. */
+    /**
+     * Builds the peer and returns our SDP offer with the local candidates gathered for it.
+     *
+     * If gathering ends with no candidate (the network going away for a moment), the peer is built
+     * again, a little later.
+     */
     suspend fun createOffer(specs: List<ChannelSpec>): Pair<String, List<XboxRemotePlay.Candidate>> {
+        repeat(OFFER_ATTEMPTS) { attempt ->
+            offerOnce(specs)?.let { return it }
+            Log.w(TAG, "ICE_LOCAL: no network candidates (attempt ${attempt + 1} of $OFFER_ATTEMPTS)")
+            discardPeer()
+            delay(OFFER_RETRY_MS * (attempt + 1))
+        }
+        error("ICE_LOCAL: no network candidates")
+    }
+
+    /** Drops a peer that gathered nothing, so the next attempt starts clean. */
+    private fun discardPeer() {
+        channels.values.forEach {
+            it.unregisterObserver()
+            it.dispose()
+        }
+        channels.clear()
+        pc?.dispose()
+        pc = null
+        synchronized(candidates) { candidates.clear() }
+        gathered = CompletableDeferred()
+    }
+
+    /** One try at [createOffer]: null if no candidate was gathered. */
+    private suspend fun offerOnce(specs: List<ChannelSpec>): Pair<String, List<XboxRemotePlay.Candidate>>? {
         val config = PeerConnection.RTCConfiguration(
             listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()),
         ).apply {
@@ -145,7 +181,7 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
         // Host candidates come at once; STUN may never answer on some networks: use what we have.
         withTimeoutOrNull(8_000) { gathered.await() }
         val local = synchronized(candidates) { candidates.toList() }
-        if (local.isEmpty()) error("ICE_LOCAL: no network candidates")
+        if (local.isEmpty()) return null
         return description.description to local.map { XboxRemotePlay.Candidate(it.sdpMid, it.sdpMLineIndex, it.sdp) }
     }
 
@@ -189,6 +225,7 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
         pc = null
         runCatching { factory.dispose() }
         runCatching { audio.release() }
+        runCatching { NetworkMonitor.getInstance().stopMonitoring() }
         Log.i(TAG, "Peer closed")
     }
 
@@ -295,5 +332,7 @@ class XboxPeer(context: Context, val eglBase: EglBase, private val events: Event
 
     private companion object {
         const val TAG = "Kiwi360-Xbox"
+        const val OFFER_ATTEMPTS = 3
+        const val OFFER_RETRY_MS = 400L
     }
 }
