@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: Copyright 2026 Kiwi360 Project
+// SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
+
+package dev.kiwi360.frontend.xbox
+
+import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Remote Play to the user's own console over Microsoft's streaming service (gssv, "xhome"):
+ * console list, session start and its states up to Provisioned, the console's addresses, and the
+ * end of the session. Phase F0: no media yet (docs/XBOX_CLOUD_REMOTE.md §4).
+ */
+class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
+    data class Console(
+        val serverId: String,
+        val name: String,
+        val model: String?,
+        val powerState: String,
+        val streamingEnabled: Boolean,
+    ) {
+        val canConnect: Boolean get() = streamingEnabled && powerState != "Off" && powerState != "Shutdown"
+    }
+
+    /** A started session: its path under the region's base URI. */
+    data class Session(val path: String)
+
+    /** The console's addresses, for the ICE candidates of the next phase. */
+    data class ServerDetails(val ipV4: String?, val ipV4Port: Int, val ipV6: String?, val ipV6Port: Int)
+
+    class SessionFailed(val state: String, message: String) : Exception(message)
+
+    private fun deviceInfo(): String = JSONObject()
+        .put(
+            "appInfo",
+            JSONObject().put(
+                "env",
+                JSONObject().put("clientAppId", "www.xbox.com").put("clientAppType", "browser")
+                    .put("clientAppVersion", "26.1.0"),
+            ),
+        )
+        .put(
+            "dev",
+            JSONObject()
+                .put("hw", JSONObject().put("make", Build.MANUFACTURER.take(40)).put("model", Build.MODEL.take(40)))
+                // The honest Android profile asks for 720p (1080p is a later, optional profile).
+                .put("os", JSONObject().put("name", "android").put("ver", Build.VERSION.RELEASE))
+                .put(
+                    "displayInfo",
+                    JSONObject()
+                        .put("dimensions", JSONObject().put("widthInPixels", 1280).put("heightInPixels", 720))
+                        .put("pixelDensity", JSONObject().put("dpiX", 1).put("dpiY", 1)),
+                ),
+        ).toString()
+
+    private fun call(stage: String, path: String, method: String = "GET", body: JSONObject? = null): Pair<Int, String> =
+        XboxHttp.request(
+            stage, grant.baseUri + path, method, body?.toString(),
+            headers = mapOf(
+                "Authorization" to "Bearer ${grant.gsToken}",
+                "x-gssv-client" to "XboxComBrowser",
+                "X-MS-Device-Info" to deviceInfo(),
+            ),
+        )
+
+    private fun checked(stage: String, path: String, method: String = "GET", body: JSONObject? = null): String {
+        val (status, text) = call(stage, path, method, body)
+        if (status !in 200..299) throw XboxHttpException(stage, status, null, text.takeIf { it.isNotBlank() })
+        return text
+    }
+
+    suspend fun consoles(): List<Console> = withContext(Dispatchers.IO) {
+        val results = JSONObject(checked("CONSOLES", "/v6/servers/home?mr=50")).getJSONArray("results")
+        (0 until results.length()).mapNotNull { i ->
+            val e = results.optJSONObject(i) ?: return@mapNotNull null
+            val id = e.optString("serverId").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,100}")) } ?: return@mapNotNull null
+            val model = when (e.optString("consoleType")) {
+                "XboxSeriesX" -> "Xbox Series X"
+                "XboxSeriesS" -> "Xbox Series S"
+                "XboxOne" -> "Xbox One"
+                "XboxOneS" -> "Xbox One S"
+                "XboxOneX" -> "Xbox One X"
+                else -> e.optString("consoleType").takeIf { it.isNotBlank() }
+            }
+            Console(
+                id, e.optString("deviceName").trim().ifBlank { model ?: "Xbox" }, model,
+                e.optString("powerState").ifBlank { "Unknown" }, e.optBoolean("isStreamingEnabled", true),
+            )
+        }.distinctBy { it.serverId }
+    }
+
+    /** Starts a session on [console] and waits until it is Provisioned. [onState] sees every state. */
+    suspend fun start(console: Console, onState: (String) -> Unit): Session = withContext(Dispatchers.IO) {
+        val offsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+        val play = JSONObject()
+            .put("clientSessionId", "").put("titleId", "").put("systemUpdateGroup", "")
+            .put("serverId", console.serverId).put("fallbackRegionNames", JSONArray())
+            .put(
+                "settings",
+                JSONObject()
+                    .put("nanoVersion", "V3;WebrtcTransport.dll").put("enableOptionalDataCollection", false)
+                    .put("enableTextToSpeech", false).put("highContrast", 0)
+                    .put("locale", Locale.getDefault().toLanguageTag())
+                    .put("useIceConnection", false).put("timezoneOffsetMinutes", offsetMinutes)
+                    .put("sdkType", "web").put("osName", "android"),
+            )
+        // The console may allocate before the answer arrives: keep the path even if the caller cancels.
+        val path = withContext(NonCancellable) {
+            val answer = JSONObject(checked("PLAY", "/v5/sessions/home/play", "POST", play))
+            val raw = "/" + answer.getString("sessionPath").trimStart('/')
+            val full = if (raw.startsWith("/v5/")) raw else "/v5$raw"
+            require(full.matches(Regex("/v5/sessions/home/[A-Za-z0-9_-]{1,100}"))) { "PLAY: unexpected session path" }
+            full
+        }
+        val session = Session(path)
+        Log.i(TAG, "Session started on ${console.model ?: "console"}")
+        val deadline = System.currentTimeMillis() + 90_000
+        var last = ""
+        while (System.currentTimeMillis() < deadline) {
+            val state = JSONObject(checked("STATE", "$path/state"))
+            val name = state.optString("state")
+            if (name != last) {
+                last = name
+                Log.i(TAG, "Session state: $name")
+                onState(name)
+            }
+            when (name) {
+                "Provisioned" -> return@withContext session
+                "Failed" -> {
+                    val details = state.optJSONObject("errorDetails")
+                    throw SessionFailed(
+                        name,
+                        listOfNotNull(details?.optString("code"), details?.optString("message"))
+                            .filter { it.isNotBlank() }.joinToString(": ").ifBlank { "Failed" },
+                    )
+                }
+            }
+            delay(1000)
+        }
+        throw SessionFailed(last, "timeout in state $last")
+    }
+
+    suspend fun serverDetails(session: Session): ServerDetails = withContext(Dispatchers.IO) {
+        val d = JSONObject(checked("CONFIGURATION", "${session.path}/configuration")).optJSONObject("serverDetails")
+            ?: JSONObject()
+        // Absent fields come as JSON null, which optString turns into "null".
+        fun text(name: String) = if (d.isNull(name)) "" else d.optString(name)
+        ServerDetails(
+            text("ipV4Address").ifBlank { text("ipAddress") }.takeIf { it.isNotBlank() },
+            d.optInt("ipV4Port", d.optInt("port")),
+            text("ipV6Address").takeIf { it.isNotBlank() },
+            d.optInt("ipV6Port"),
+        )
+    }
+
+    /** Ends the session on the service (best effort). */
+    suspend fun stop(session: Session) = withContext(Dispatchers.IO + NonCancellable) {
+        runCatching { call("DELETE", session.path, "DELETE") }
+        Log.i(TAG, "Session ended")
+    }
+
+    private companion object {
+        const val TAG = "Kiwi360-Xbox"
+    }
+}

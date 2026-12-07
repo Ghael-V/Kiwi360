@@ -157,6 +157,9 @@ sealed interface Screen {
     /** Installed content: delete it or move it to the SD card. */
     data object Content : Screen
 
+    /** Xbox Remote Play (beta). */
+    data object Xbox : Screen
+
     data class AiConfig(val key: String, val fromDetail: Boolean) : Screen
 
     /**
@@ -233,6 +236,7 @@ fun KiwiApp(state: AppState, onLaunch: (Game, GameFile) -> Unit) {
             is Screen.DriverReleases -> DriverReleasesScreen(state, screen.repo)
             is Screen.Achievements -> AchievementsScreen(state, screen.titleId, screen.fromDetail)
             Screen.Content -> ContentScreen(state)
+            Screen.Xbox -> XboxScreen(state)
             is Screen.AiConfig -> state.games.firstOrNull { it.key == screen.key }
                 ?.let { game ->
                     AiConfigScreen(state, game) { state.screen = Screen.GameOptions(game.key, screen.fromDetail) }
@@ -557,6 +561,13 @@ private fun SettingsPivot(state: AppState, unit: Dp) {
                     }
                 }
             }
+        }
+        item {
+            ActionTile(
+                stringResource(R.string.xbox_title), stringResource(R.string.xbox_tile_desc),
+                unit * 1.5f, unit * 2 + TILE_GAP, Kiwi.GreenDeep,
+                focusRequester = focusOf("settings:xbox"), onFocused = { state.focusKey = "settings:xbox" },
+            ) { state.screen = Screen.Xbox }
         }
         item {
             ActionTile(
