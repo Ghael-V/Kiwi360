@@ -487,4 +487,7 @@
     <string name="xbox_stream_connecting">Conectando la transmisión… Para salir, mantén Vista + Menú.</string>
     <string name="xbox_stream_lost">Se ha perdido la conexión con la consola.</string>
     <string name="xbox_stream_ended">La consola ha terminado la transmisión (%1$s).</string>
+    <string name="pivot_xbox">xbox cloud/remote</string>
+    <string name="xbox_account">Cuenta y consolas</string>
+    <string name="xbox_account_desc">Actualizar la lista o cerrar la sesión</string>
 </resources>

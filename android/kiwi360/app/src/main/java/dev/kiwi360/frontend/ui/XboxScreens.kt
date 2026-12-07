@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kiwi360.frontend.xbox.XboxAuth
@@ -39,6 +41,7 @@ import dev.kiwi360.frontend.xbox.XboxRemotePlay
 import dev.kiwi360.frontend.xbox.stream.XboxStreamActivity
 import jp.xenia.emulator.R
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 private sealed interface XboxStage {
     data object Notice : XboxStage
@@ -51,7 +54,7 @@ private sealed interface XboxStage {
 
 /**
  * Xbox (beta): sign in on Microsoft's page and list the user's consoles; a console opens its
- * Remote Play stream (XboxStreamActivity).
+ * Remote Play stream (XboxStreamActivity). Reached from the dashboard's Xbox section and from Settings.
  */
 @Composable
 internal fun XboxScreen(state: AppState) {
@@ -197,6 +200,111 @@ internal fun XboxScreen(state: AppState) {
     InitialFocus(requester, stage)
 }
 
+/**
+ * The dashboard's Xbox section: the consoles as tiles, one press from their stream. The notice,
+ * signing in and the account stay on [XboxScreen], which the last tile (or the only one) opens.
+ */
+@Composable
+internal fun XboxPivot(state: AppState, unit: Dp) {
+    val context = LocalContext.current
+    val auth = remember { XboxAuth(context) }
+    val prefs = remember { context.getSharedPreferences("kiwi_xbox", Context.MODE_PRIVATE) }
+    val requester = remember { FocusRequester() }
+    val ready = prefs.getBoolean("notice_accepted", false) && auth.isSignedIn
+    var error by remember { mutableStateOf<String?>(null) }
+    // Listed again each time the section shows or the app comes back (a stream may have woken the console).
+    LaunchedEffect(ready, state.resumeTick) {
+        if (!ready) return@LaunchedEffect
+        try {
+            state.xboxConsoles = XboxRemotePlay(auth.homeGrant()).consoles()
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = when (e) {
+                is XboxAuth.SignInRequired -> context.getString(R.string.xbox_sign_in_again)
+                else -> context.getString(R.string.xbox_error, e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+    val big = unit * 2 + TILE_GAP
+    val consoles = state.xboxConsoles.takeIf { ready }
+    // The tile focused last if it is still here, else the first one. The placeholder shown while
+    // listing keeps no key, so the first console gets the focus once the list arrives.
+    val keys = consoles.orEmpty().map { "xbox:${it.serverId}" } + "xbox:account"
+    val focusKey = state.focusKey?.takeIf { it in keys } ?: keys.first()
+    fun focusOf(key: String) = if (key == focusKey) requester else null
+    val open = { state.screen = Screen.Xbox }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(TILE_GAP), contentPadding = LANE) {
+        when {
+            // Not signed in yet: a single way in, to the notice and the sign-in.
+            !ready -> item {
+                ActionTile(
+                    stringResource(R.string.xbox_title), stringResource(R.string.xbox_tile_desc), big, big, Kiwi.GreenDeep,
+                    focusRequester = requester, onFocused = { state.focusKey = "xbox:account" },
+                    onClick = open,
+                )
+            }
+            consoles.isNullOrEmpty() -> item {
+                val text = error ?: stringResource(if (consoles == null) R.string.xbox_loading else R.string.xbox_no_consoles)
+                ActionTile(
+                    stringResource(R.string.xbox_title), text, big, big, Kiwi.Slate,
+                    focusRequester = requester,
+                    onClick = open,
+                )
+            }
+            else -> {
+                items(consoles, key = { it.serverId }) { console ->
+                    val key = "xbox:${console.serverId}"
+                    ConsolePivotTile(console, big, focusOf(key), { state.focusKey = key }) {
+                        if (console.canConnect) XboxStreamActivity.start(context, console)
+                    }
+                }
+                item {
+                    ActionTile(
+                        stringResource(R.string.xbox_account), error ?: stringResource(R.string.xbox_account_desc),
+                        unit * 1.5f, big, Kiwi.Slate,
+                        focusRequester = focusOf("xbox:account"), onFocused = { state.focusKey = "xbox:account" },
+                        onClick = open,
+                    )
+                }
+            }
+        }
+    }
+    InitialFocus(requester, consoles?.size)
+}
+
+@Composable
+private fun ConsolePivotTile(
+    console: XboxRemotePlay.Console,
+    size: Dp,
+    focusRequester: FocusRequester?,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    MetroTile(
+        size, size, if (console.canConnect) Kiwi.GreenDeep else Kiwi.Slate, onClick,
+        focusRequester = focusRequester, onFocused = onFocused,
+    ) {
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+            Text(console.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(consoleStatus(console), color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun consoleStatus(console: XboxRemotePlay.Console): String {
+    val power = when (console.powerState) {
+        "On" -> stringResource(R.string.xbox_power_on)
+        "ConnectedStandby" -> stringResource(R.string.xbox_power_standby)
+        "Off", "Shutdown" -> stringResource(R.string.xbox_power_off)
+        else -> console.powerState
+    }
+    return listOfNotNull(console.model, power, stringResource(R.string.xbox_remote_off).takeIf { !console.streamingEnabled })
+        .joinToString(" · ")
+}
+
 private fun copyCode(context: Context, code: String) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("code", code))
     Toast.makeText(context, context.getString(R.string.xbox_code_copied), Toast.LENGTH_SHORT).show()
@@ -219,12 +327,6 @@ private fun XboxTile(text: String, color: Color, focusRequester: FocusRequester?
 
 @Composable
 private fun ConsoleTile(console: XboxRemotePlay.Console, focusRequester: FocusRequester?, onClick: () -> Unit) {
-    val power = when (console.powerState) {
-        "On" -> stringResource(R.string.xbox_power_on)
-        "ConnectedStandby" -> stringResource(R.string.xbox_power_standby)
-        "Off", "Shutdown" -> stringResource(R.string.xbox_power_off)
-        else -> console.powerState
-    }
     MetroTile(
         620.dp, 72.dp, if (console.canConnect) Kiwi.GreenDeep else Kiwi.Slate, onClick,
         focusRequester = focusRequester,
@@ -232,8 +334,7 @@ private fun ConsoleTile(console: XboxRemotePlay.Console, focusRequester: FocusRe
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
             Text(console.name, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(console.model, power, stringResource(R.string.xbox_remote_off).takeIf { !console.streamingEnabled })
-                    .joinToString(" · "),
+                consoleStatus(console),
                 color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp,
             )
         }

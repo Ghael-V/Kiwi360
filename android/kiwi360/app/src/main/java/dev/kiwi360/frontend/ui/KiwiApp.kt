@@ -98,6 +98,7 @@ import dev.kiwi360.frontend.library.PlayTime
 import dev.kiwi360.frontend.settings.ConsoleLanguage
 import dev.kiwi360.frontend.update.Release
 import dev.kiwi360.frontend.update.Updater
+import dev.kiwi360.frontend.xbox.XboxRemotePlay
 import androidx.annotation.StringRes
 import jp.xenia.emulator.R
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +130,8 @@ class AppState(val library: Library, val drivers: GpuDriverStore) {
     var returnToCaller: (() -> Unit)? = null
     /** A newer release found at start, offered once the dashboard is showing. */
     var pendingUpdate by mutableStateOf<Release?>(null)
+    /** The Xbox consoles last listed, shown while the Xbox section lists them again. */
+    var xboxConsoles by mutableStateOf<List<XboxRemotePlay.Console>?>(null)
 
     fun updateFolders(value: Set<String>) {
         library.folders = value
@@ -301,6 +304,7 @@ private fun Dashboard(state: AppState, onLaunch: (Game, GameFile) -> Unit) {
         stringResource(R.string.pivot_home),
         stringResource(R.string.pivot_games),
         stringResource(R.string.pivot_achievements),
+        stringResource(R.string.pivot_xbox),
         stringResource(R.string.pivot_settings),
     )
     Column(
@@ -338,13 +342,14 @@ private fun Dashboard(state: AppState, onLaunch: (Game, GameFile) -> Unit) {
                     0 -> HomePivot(state, unit, onLaunch)
                     1 -> GamesPivot(state, unit, onLaunch)
                     PIVOT_ACHIEVEMENTS -> AchievementsPivot(state, unit, LANE)
+                    PIVOT_XBOX -> XboxPivot(state, unit)
                     else -> SettingsPivot(state, unit)
                 }
             }
         }
         val hints = when (state.pivot) {
             PIVOT_ACHIEVEMENTS -> listOf("A" to stringResource(R.string.hint_open))
-            PIVOT_SETTINGS -> listOf("A" to stringResource(R.string.hint_select))
+            PIVOT_XBOX, PIVOT_SETTINGS -> listOf("A" to stringResource(R.string.hint_select))
             else -> listOf(
                 "A" to stringResource(R.string.hint_play),
                 "X" to stringResource(R.string.hint_options),
@@ -362,11 +367,12 @@ private fun Dashboard(state: AppState, onLaunch: (Game, GameFile) -> Unit) {
 }
 
 internal const val PIVOT_ACHIEVEMENTS = 2
-internal const val PIVOT_SETTINGS = 3
+internal const val PIVOT_XBOX = 3
+internal const val PIVOT_SETTINGS = 4
 
-private val TILE_GAP = 12.dp
+internal val TILE_GAP = 12.dp
 private val LANE_VERTICAL = 10.dp
-private val LANE = PaddingValues(start = LanePadding, end = 48.dp, top = LANE_VERTICAL, bottom = LANE_VERTICAL)
+internal val LANE = PaddingValues(start = LanePadding, end = 48.dp, top = LANE_VERTICAL, bottom = LANE_VERTICAL)
 internal val LIST = PaddingValues(horizontal = LanePadding, vertical = 8.dp)
 
 @Composable
@@ -588,7 +594,7 @@ private fun SettingsPivot(state: AppState, unit: Dp) {
 }
 
 @Composable
-private fun ActionTile(
+internal fun ActionTile(
     title: String,
     subtitle: String,
     width: Dp,
