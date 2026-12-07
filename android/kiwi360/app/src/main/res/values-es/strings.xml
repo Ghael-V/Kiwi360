@@ -492,6 +492,7 @@
     <string name="xbox_stream_exit_title">¿Salir de la transmisión?</string>
     <string name="xbox_stream_exit">Salir</string>
     <string name="xbox_stream_stay">Seguir jugando</string>
+    <string name="xbox_cloud_tile">Xbox Cloud Gaming</string>
     <string name="xbox_cloud_queue">%1$s: esperando en la cola de la nube…</string>
     <string name="xbox_cloud_queue_time">%1$s: en la cola de la nube, unos %2$d min</string>
     <string name="pivot_xbox">xbox</string>

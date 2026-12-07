@@ -8,11 +8,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,13 +29,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kiwi360.frontend.xbox.XboxAuth
+import dev.kiwi360.frontend.xbox.XboxCatalog
 import dev.kiwi360.frontend.xbox.XboxRemotePlay
 import dev.kiwi360.frontend.xbox.stream.XboxStreamActivity
 import jp.xenia.emulator.R
@@ -240,11 +249,29 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
             }
         }
     }
+    // The cloud games: the catalog once, the recent ones again each time (a game just played moves up).
+    var catalog by remember { mutableStateOf<List<XboxRemotePlay.CloudTitle>?>(null) }
+    LaunchedEffect(ready, state.resumeTick) {
+        if (!ready) return@LaunchedEffect
+        try {
+            val rp = XboxRemotePlay(auth.cloudGrant())
+            val playable = catalog ?: rp.titles().filter { it.entitled == true || it.freeToPlay }.also { catalog = it }
+            val recent = runCatching { rp.recentTitleIds() }.getOrDefault(emptyList())
+            state.xboxCloud = cloudShelf(playable, recent, state.xboxCloud.orEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The consoles still work; the cloud just stays out of the section.
+            Log.w("Kiwi360-Xbox", "Cloud games: ${e.message ?: e.javaClass.simpleName}")
+            if (state.xboxCloud == null) state.xboxCloud = emptyList()
+        }
+    }
     val big = unit * 2 + TILE_GAP
     val consoles = state.xboxConsoles.takeIf { ready }
+    val cloud = state.xboxCloud.takeIf { ready && consoles != null }.orEmpty()
     // The tile focused last if it is still here, else the first one. The placeholder shown while
     // listing keeps no key, so the first console gets the focus once the list arrives.
-    val keys = consoles.orEmpty().map { "xbox:${it.serverId}" } + "xbox:account"
+    val keys = consoles.orEmpty().map { "xbox:${it.serverId}" } + "xbox:account" + cloud.map { "xcloud:${it.title.titleId}" }
     val focusKey = state.focusKey?.takeIf { it in keys } ?: keys.first()
     fun focusOf(key: String) = if (key == focusKey) requester else null
     val open = { state.screen = Screen.Xbox }
@@ -258,33 +285,119 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
                     onClick = open,
                 )
             }
-            consoles.isNullOrEmpty() -> item {
-                val text = error ?: stringResource(if (consoles == null) R.string.xbox_loading else R.string.xbox_no_consoles)
+            consoles == null && error == null -> item {
                 ActionTile(
-                    stringResource(R.string.xbox_title), text, big, big, Kiwi.Slate,
+                    stringResource(R.string.xbox_title), stringResource(R.string.xbox_loading), big, big, Kiwi.Slate,
                     focusRequester = requester,
                     onClick = open,
                 )
             }
             else -> {
-                items(consoles, key = { it.serverId }) { console ->
+                items(consoles.orEmpty(), key = { it.serverId }) { console ->
                     val key = "xbox:${console.serverId}"
                     ConsolePivotTile(console, big, focusOf(key), { state.focusKey = key }) {
                         if (console.canConnect) XboxStreamActivity.start(context, console)
                     }
                 }
                 item {
+                    val text = error ?: stringResource(
+                        if (consoles.isNullOrEmpty()) R.string.xbox_no_consoles else R.string.xbox_account_desc,
+                    )
                     ActionTile(
-                        stringResource(R.string.xbox_account), error ?: stringResource(R.string.xbox_account_desc),
+                        stringResource(R.string.xbox_account), text,
                         unit * 1.5f, big, Kiwi.Slate,
                         focusRequester = focusOf("xbox:account"), onFocused = { state.focusKey = "xbox:account" },
                         onClick = open,
                     )
                 }
+                // The cloud games, two to a column, the ones played last first.
+                items(cloud.chunked(2), key = { "xcloud:" + it.first().title.titleId }) { column ->
+                    Column(verticalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                        for (game in column) {
+                            val key = "xcloud:${game.title.titleId}"
+                            CloudTile(game, unit, focusOf(key), { state.focusKey = key }) {
+                                XboxStreamActivity.start(context, game.title.copy(name = game.name))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    InitialFocus(requester, consoles?.size)
+    InitialFocus(requester, consoles?.size to cloud.size)
+}
+
+/** A cloud game as the Xbox section shows it: the catalog's name and cover when it has them. */
+data class CloudGame(val title: XboxRemotePlay.CloudTitle, val name: String, val coverUrl: String?)
+
+/**
+ * The games of [playable] in the section's order: those of [recent] first, as played, then the rest
+ * by name; at most [MAX_CLOUD_TILES]. Names and covers already in [previous] are kept, the rest are
+ * asked of the catalog.
+ */
+private suspend fun cloudShelf(
+    playable: List<XboxRemotePlay.CloudTitle>,
+    recent: List<String>,
+    previous: List<CloudGame>,
+): List<CloudGame> {
+    val byId = playable.associateBy { it.titleId }
+    val ordered = (recent.mapNotNull { byId[it] } + playable.sortedBy { it.name.lowercase() })
+        .distinctBy { it.titleId }.take(MAX_CLOUD_TILES)
+    val known = previous.associateBy { it.title.titleId }
+    val missing = ordered.filter { it.titleId !in known }.mapNotNull { it.productId }
+    val products = if (missing.isEmpty()) emptyMap() else XboxCatalog.products(missing)
+    return ordered.map { title ->
+        known[title.titleId]?.copy(title = title) ?: products[title.productId].let { p ->
+            CloudGame(title, p?.name ?: title.name, p?.tileUrl ?: p?.posterUrl)
+        }
+    }
+}
+
+private const val MAX_CLOUD_TILES = 60
+
+@Composable
+private fun CloudTile(
+    game: CloudGame,
+    size: Dp,
+    focusRequester: FocusRequester?,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val path by produceState<String?>(null, game.coverUrl) {
+        value = game.coverUrl?.let { XboxCatalog.cachedImage(context, it)?.path }
+    }
+    val cover = rememberImage(path, 400)
+    MetroTile(
+        size, size, tileColorForKey(game.title.titleId), onClick,
+        focusRequester = focusRequester, onFocused = onFocused,
+    ) { focused ->
+        if (cover != null) {
+            Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Text(
+                game.name.take(1), color = Color.White.copy(alpha = 0.35f), fontSize = (size.value * 0.45f).sp,
+                fontWeight = FontWeight.Light, modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                // A solid band on the tile in focus, which says over light covers too that it plays in the cloud.
+                .background(
+                    if (focused) SolidColor(Color.Black.copy(alpha = 0.75f))
+                    else Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))),
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            if (focused) {
+                Text(
+                    stringResource(R.string.xbox_cloud_tile), color = Kiwi.GreenPale, fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(game.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 @Composable

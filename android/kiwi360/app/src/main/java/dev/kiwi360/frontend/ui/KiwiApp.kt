@@ -132,6 +132,8 @@ class AppState(val library: Library, val drivers: GpuDriverStore) {
     var pendingUpdate by mutableStateOf<Release?>(null)
     /** The Xbox consoles last listed, shown while the Xbox section lists them again. */
     var xboxConsoles by mutableStateOf<List<XboxRemotePlay.Console>?>(null)
+    /** The cloud games this account can play, as the Xbox section shows them. */
+    var xboxCloud by mutableStateOf<List<CloudGame>?>(null)
 
     fun updateFolders(value: Set<String>) {
         library.folders = value
