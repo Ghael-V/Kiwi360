@@ -3,7 +3,6 @@
 
 package dev.kiwi360.frontend.xbox.stream
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -24,6 +23,12 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import dev.kiwi360.frontend.overlay.PhysicalGamepadWatcher
 import dev.kiwi360.frontend.xbox.XboxAuth
 import dev.kiwi360.frontend.xbox.XboxRemotePlay
 import jp.xenia.emulator.R
@@ -46,11 +51,13 @@ import java.nio.ByteBuffer
 
 /**
  * Remote Play to the user's console, full screen: starts the session, connects WebRTC, shows the
- * video, plays the audio and sends the physical gamepad. Ends the session when it closes.
+ * video, plays the audio and sends the gamepad: a physical one, or the emulator's on-screen one
+ * (by default only while there is no physical pad). Ends the session when it closes.
  *
- * To leave: the system Back (gesture or a non-gamepad key), or hold View + Menu for a second.
+ * To leave: hold View + Menu for a second, or the system Back (gesture or a non-gamepad key). With
+ * the on-screen pad showing, Back and its ☰ ask first: a thumb on the left stick can swipe Back.
  */
-class XboxStreamActivity : Activity() {
+class XboxStreamActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val eglBase: EglBase = EglBase.create()
     private lateinit var renderer: SurfaceViewRenderer
@@ -67,6 +74,17 @@ class XboxStreamActivity : Activity() {
     private var startedAtMs = 0L
     private var exitHeldSinceMs = 0L
     private var ending = false
+
+    private lateinit var padWatcher: PhysicalGamepadWatcher
+    private var touchMode = XboxTouchMode.AUTO
+    private var physicalPad by mutableStateOf(false)
+    private var exitAsked by mutableStateOf(false)
+    private val showPad: Boolean
+        get() = when (touchMode) {
+            XboxTouchMode.ALWAYS -> true
+            XboxTouchMode.NEVER -> false
+            else -> !physicalPad
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,10 +110,35 @@ class XboxStreamActivity : Activity() {
         status = overlayText(18f).also {
             root.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(24, 0, 0, 24) })
         }
+        touchMode = getSharedPreferences("kiwi_xbox", Context.MODE_PRIVATE)
+            .getString(XboxTouchMode.PREF, XboxTouchMode.AUTO) ?: XboxTouchMode.AUTO
+        padWatcher = PhysicalGamepadWatcher(this) { physicalPad = it }
+        physicalPad = padWatcher.connected
+        // Top left with the on-screen pad, whose Back / ☰ / Start take the top centre.
         statsView = overlayText(11f).also {
             it.visibility = View.GONE
-            root.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, 12, 12, 0) })
+            root.addView(
+                it,
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or if (showPad) Gravity.START else Gravity.END)
+                    .apply { setMargins(12, 12, 12, 0) },
+            )
         }
+        root.addView(
+            ComposeView(this).apply {
+                setContent {
+                    XboxStreamOverlay(
+                        showPad = showPad,
+                        exitAsked = exitAsked,
+                        // The on-screen pad is player 1; it only shows when no physical pad has the slot.
+                        onPad = { state -> protocol?.setGamepad(0, state) },
+                        onAskExit = { exitAsked = true },
+                        onExit = { finish() },
+                        onStay = { exitAsked = false },
+                    )
+                }
+            },
+            FrameLayout.LayoutParams(-1, -1),
+        )
         setContentView(root)
         hideSystemBars()
         val serverId = intent.getStringExtra(EXTRA_SERVER_ID)
@@ -152,7 +195,7 @@ class XboxStreamActivity : Activity() {
                 onConnected = { index, connected -> proto.setGamepadConnected(index, connected) },
             )
 
-            show(getString(R.string.xbox_stream_connecting))
+            show(getString(if (showPad) R.string.xbox_stream_connecting_touch else R.string.xbox_stream_connecting))
             val (offer, local) = p.createOffer(XboxChannels.ALL.map { XboxPeer.ChannelSpec(it.label, it.protocol) })
             mark("offer (${local.size} candidates)")
             val answer = rp.negotiate(s, offer)
@@ -341,7 +384,23 @@ class XboxStreamActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK && !isGamepad(event.source)) {
-            if (event.action == KeyEvent.ACTION_UP) finish()
+            if (event.action == KeyEvent.ACTION_UP) {
+                when {
+                    exitAsked -> exitAsked = false
+                    showPad -> exitAsked = true
+                    else -> finish()
+                }
+            }
+            return true
+        }
+        if (exitAsked && (isGamepad(event.source) || KeyEvent.isGamepadButton(event.keyCode))) {
+            // The prompt has the gamepad: A leaves, B stays; the console sees nothing meanwhile.
+            if (event.action == KeyEvent.ACTION_UP) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> finish()
+                    KeyEvent.KEYCODE_BUTTON_B -> exitAsked = false
+                }
+            }
             return true
         }
         if (isGamepad(event.source) || KeyEvent.isGamepadButton(event.keyCode)) {
@@ -403,6 +462,7 @@ class XboxStreamActivity : Activity() {
         super.onDestroy()
         scope.cancel()
         getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(deviceListener)
+        if (::padWatcher.isInitialized) padWatcher.close()
         gamepads?.reset()
         protocol?.close()
         videoTrack?.let { track -> runCatching { track.removeSink(renderer) } }

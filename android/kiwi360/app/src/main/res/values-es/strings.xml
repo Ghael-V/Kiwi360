@@ -487,6 +487,10 @@
     <string name="xbox_stream_connecting">Conectando la transmisión… Para salir, mantén Vista + Menú.</string>
     <string name="xbox_stream_lost">Se ha perdido la conexión con la consola.</string>
     <string name="xbox_stream_ended">La consola ha terminado la transmisión (%1$s).</string>
+    <string name="xbox_stream_connecting_touch">Conectando la transmisión… Para salir, pulsa ☰.</string>
+    <string name="xbox_stream_exit_title">¿Salir de la transmisión?</string>
+    <string name="xbox_stream_exit">Salir</string>
+    <string name="xbox_stream_stay">Seguir jugando</string>
     <string name="pivot_xbox">xbox</string>
     <string name="xbox_account">Cuenta y consolas</string>
     <string name="xbox_account_desc">Actualizar la lista o cerrar la sesión</string>
