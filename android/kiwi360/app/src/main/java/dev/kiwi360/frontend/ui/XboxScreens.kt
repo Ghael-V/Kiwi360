@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,8 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kiwi360.frontend.xbox.XboxAuth
 import dev.kiwi360.frontend.xbox.XboxRemotePlay
+import dev.kiwi360.frontend.xbox.stream.XboxStreamActivity
 import jp.xenia.emulator.R
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private sealed interface XboxStage {
@@ -51,8 +50,8 @@ private sealed interface XboxStage {
 }
 
 /**
- * Xbox (beta), phase F0: sign in on Microsoft's page, list the user's consoles and start a Remote
- * Play session up to the point where the console is ready (no video yet).
+ * Xbox (beta): sign in on Microsoft's page and list the user's consoles; a console opens its
+ * Remote Play stream (XboxStreamActivity).
  */
 @Composable
 internal fun XboxScreen(state: AppState) {
@@ -71,9 +70,6 @@ internal fun XboxScreen(state: AppState) {
             },
         )
     }
-    val log = remember { mutableStateListOf<String>() }
-    var sessionJob by remember { mutableStateOf<Job?>(null) }
-    var session by remember { mutableStateOf<Pair<XboxRemotePlay, XboxRemotePlay.Session>?>(null) }
 
     fun failText(e: Throwable): String = when (e) {
         is XboxAuth.SignInRequired -> context.getString(R.string.xbox_sign_in_again)
@@ -102,11 +98,7 @@ internal fun XboxScreen(state: AppState) {
         }
     }
 
-    val back = {
-        sessionJob?.cancel()
-        session?.let { (client, s) -> scope.launch { client.stop(s) } }
-        state.screen = Screen.Dashboard
-    }
+    val back = { state.screen = Screen.Dashboard }
     SubScreen(stringResource(R.string.xbox_title), listOf("A" to stringResource(R.string.hint_select)), back) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = LIST) {
             when (val current = stage) {
@@ -183,34 +175,7 @@ internal fun XboxScreen(state: AppState) {
                     items(current.consoles, key = { it.serverId }) { console ->
                         val first = console == current.consoles.first()
                         ConsoleTile(console, if (first) requester else null) {
-                            if (sessionJob?.isActive == true) return@ConsoleTile
-                            log.clear()
-                            sessionJob = scope.launch {
-                                val client = XboxRemotePlay(current.grant)
-                                try {
-                                    log += context.getString(R.string.xbox_starting, console.name)
-                                    val s = client.start(console) { log += it }
-                                    session = client to s
-                                    val d = client.serverDetails(s)
-                                    log += context.getString(R.string.xbox_ready)
-                                    log += "IPv4 ${d.ipV4 ?: "-"}:${d.ipV4Port} · IPv6 ${d.ipV6 ?: "-"}:${d.ipV6Port}"
-                                } catch (e: Exception) {
-                                    log += failText(e)
-                                }
-                            }
-                        }
-                    }
-                    items(log.toList()) { line -> Paragraph(line) }
-                    if (session != null) {
-                        item {
-                            XboxTile(stringResource(R.string.xbox_end_session), Kiwi.Slate) {
-                                val (client, s) = session ?: return@XboxTile
-                                session = null
-                                scope.launch {
-                                    client.stop(s)
-                                    log += context.getString(R.string.xbox_session_ended)
-                                }
-                            }
+                            if (console.canConnect) XboxStreamActivity.start(context, console)
                         }
                     }
                     item {

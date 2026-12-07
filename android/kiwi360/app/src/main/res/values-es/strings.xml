@@ -478,13 +478,13 @@
     <string name="xbox_signed_in">Sesión iniciada. Tus consolas:</string>
     <string name="xbox_no_consoles">No hay ninguna consola. En la Xbox, activa Configuración → Dispositivos y conexiones → Funciones remotas.</string>
     <string name="xbox_starting">Conectando con %1$s…</string>
-    <string name="xbox_ready">La consola está lista para transmitir (el vídeo llega en la siguiente fase).</string>
-    <string name="xbox_end_session">Terminar la sesión</string>
-    <string name="xbox_session_ended">Sesión terminada.</string>
     <string name="xbox_refresh">Actualizar</string>
     <string name="xbox_sign_out">Cerrar la sesión de Microsoft</string>
     <string name="xbox_power_on">Encendida</string>
     <string name="xbox_power_standby">En reposo</string>
     <string name="xbox_power_off">Apagada</string>
     <string name="xbox_remote_off">funciones remotas desactivadas</string>
+    <string name="xbox_stream_connecting">Conectando la transmisión… Para salir, mantén Vista + Menú.</string>
+    <string name="xbox_stream_lost">Se ha perdido la conexión con la consola.</string>
+    <string name="xbox_stream_ended">La consola ha terminado la transmisión (%1$s).</string>
 </resources>

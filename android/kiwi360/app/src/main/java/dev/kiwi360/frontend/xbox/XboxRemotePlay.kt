@@ -17,7 +17,8 @@ import java.util.TimeZone
 /**
  * Remote Play to the user's own console over Microsoft's streaming service (gssv, "xhome"):
  * console list, session start and its states up to Provisioned, the console's addresses, and the
- * end of the session. Phase F0: no media yet (docs/XBOX_CLOUD_REMOTE.md §4).
+ * end of the session (phase F0), and the WebRTC signalling over the same service: SDP offer and
+ * answer, ICE candidates and the session keepalive (phase F1, docs/XBOX_CLOUD_REMOTE.md §4).
  */
 class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
     data class Console(
@@ -159,6 +160,125 @@ class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
             text("ipV6Address").takeIf { it.isNotBlank() },
             d.optInt("ipV6Port"),
         )
+    }
+
+    /** The console's answer to our SDP offer. [inputVersion] is the input protocol version it chose. */
+    data class Answer(val sdp: String, val inputVersion: Int)
+
+    /** One ICE candidate as gssv carries it (the "candidate:" line without "a="). */
+    data class Candidate(val sdpMid: String, val sdpMLineIndex: Int, val sdp: String)
+
+    /**
+     * Posts our SDP offer with the channel versions we speak, then waits for the console's answer.
+     * The versions are the ones the web client sends today.
+     */
+    suspend fun negotiate(session: Session, offer: String): Answer = withContext(Dispatchers.IO) {
+        val configuration = JSONObject()
+            .put(
+                "chatConfiguration",
+                JSONObject().put("bytesPerSample", 2).put("expectedClipDurationMs", 20)
+                    .put("format", JSONObject().put("codec", "opus").put("container", "webm"))
+                    .put("numChannels", 1).put("sampleFrequencyHz", 24000),
+            )
+        listOf("chat" to 1, "control" to 3, "input" to 8, "message" to 1).forEach { (channel, max) ->
+            configuration.put(channel, JSONObject().put("minVersion", 1).put("maxVersion", max))
+        }
+        checked(
+            "SDP_OFFER", "${session.path}/sdp", "POST",
+            JSONObject().put("messageType", "offer").put("requestId", "1").put("sdp", offer)
+                .put("configuration", configuration),
+        )
+        val answer = exchange(session, "${session.path}/sdp", "SDP_ANSWER") as? JSONObject
+            ?: throw IllegalStateException("SDP_ANSWER: unexpected answer")
+        val sdp = if (answer.isNull("sdp")) "" else answer.optString("sdp")
+        if (sdp.isBlank()) {
+            throw IllegalStateException("SDP_ANSWER: no SDP (${answer.optString("status").ifBlank { "no status" }})")
+        }
+        Answer(sdp, answer.optInt("input", 0))
+    }
+
+    /**
+     * Posts our ICE candidates and returns the console's, with the IPv4 route of a Teredo address
+     * added (the console often only advertises its Teredo IPv6, which few networks route).
+     */
+    suspend fun exchangeCandidates(session: Session, local: List<Candidate>): List<Candidate> =
+        withContext(Dispatchers.IO) {
+            require(local.isNotEmpty()) { "ICE_LOCAL: no local candidates" }
+            val array = JSONArray()
+            local.distinct().forEach {
+                array.put(
+                    JSONObject().put("messageType", "iceCandidate").put("candidate", it.sdp)
+                        .put("sdpMid", it.sdpMid).put("sdpMLineIndex", it.sdpMLineIndex),
+                )
+            }
+            array.put(
+                JSONObject().put("messageType", "iceCandidate").put("candidate", "a=end-of-candidates")
+                    .put("sdpMid", local.first().sdpMid).put("sdpMLineIndex", local.first().sdpMLineIndex),
+            )
+            checked(
+                "ICE_LOCAL", "${session.path}/ice", "POST",
+                JSONObject().put("messageType", "iceCandidate").put("candidate", array),
+            )
+            val remote = when (val value = exchange(session, "${session.path}/ice", "ICE_REMOTE")) {
+                is JSONArray -> value
+                is JSONObject -> value.optJSONArray("candidates")
+                else -> null
+            } ?: JSONArray()
+            (0 until remote.length()).mapNotNull { i ->
+                val e = remote.optJSONObject(i) ?: return@mapNotNull null
+                val sdp = e.optString("candidate").trim().removePrefix("a=")
+                if (!sdp.startsWith("candidate:")) return@mapNotNull null
+                Candidate(e.optString("sdpMid", "0"), e.optInt("sdpMLineIndex", 0), sdp)
+            }.flatMap { teredoRoutes(it) + it }.distinct()
+                .also { if (it.isEmpty()) throw IllegalStateException("ICE_REMOTE: no candidates from the console") }
+        }
+
+    /** Tells the service the session is still in use; without it the console ends it. */
+    suspend fun keepAlive(session: Session) = withContext(Dispatchers.IO) {
+        checked("KEEPALIVE", "${session.path}/keepalive", "POST", JSONObject())
+        Unit
+    }
+
+    /**
+     * Polls an exchange endpoint (SDP or ICE) until the console has answered. The answer comes as
+     * a JSON string in "exchangeResponse"; until then the body is empty (204) or null.
+     */
+    private suspend fun exchange(session: Session, path: String, stage: String): Any {
+        val deadline = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < deadline) {
+            val (status, text) = call(stage, path)
+            if (status !in 200..299) throw XboxHttpException(stage, status, null, text.takeIf { it.isNotBlank() })
+            if (text.isNotBlank()) {
+                val value = JSONObject(text).opt("exchangeResponse")
+                val parsed = when (value) {
+                    null, JSONObject.NULL -> null
+                    is String -> value.trim().takeIf { it.isNotEmpty() }
+                        ?.let { if (it.startsWith("[")) JSONArray(it) else JSONObject(it) }
+                    else -> value
+                }
+                if (parsed != null) return parsed
+            }
+            delay(500)
+        }
+        throw IllegalStateException("$stage: the console did not answer")
+    }
+
+    /**
+     * A Teredo address (2001:0000::/32) carries the console's public IPv4 and port, inverted. Adds
+     * that route on the port the console uses for streaming (9002) and on the encoded one.
+     */
+    private fun teredoRoutes(candidate: Candidate): List<Candidate> {
+        val address = candidate.sdp.split(Regex("\\s+")).getOrNull(4) ?: return emptyList()
+        if (!address.startsWith("2001:", ignoreCase = true)) return emptyList()
+        val bytes = runCatching { java.net.InetAddress.getByName(address).address }.getOrNull() ?: return emptyList()
+        if (bytes.size != 16 || bytes[0] != 0x20.toByte() || bytes[1] != 0x01.toByte() ||
+            bytes[2] != 0.toByte() || bytes[3] != 0.toByte()
+        ) return emptyList()
+        val ipv4 = (12..15).joinToString(".") { ((bytes[it].toInt() and 0xFF) xor 0xFF).toString() }
+        val port = (((bytes[10].toInt() and 0xFF) shl 8) or (bytes[11].toInt() and 0xFF)) xor 0xFFFF
+        return listOf(9002, port).filter { it > 0 }.distinct().mapIndexed { i, p ->
+            Candidate(candidate.sdpMid, candidate.sdpMLineIndex, "candidate:teredo$i 1 UDP 1 $ipv4 $p typ host")
+        }
     }
 
     /** Ends the session on the service (best effort). */

@@ -9,6 +9,10 @@
         android:version="0x401000" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Xbox Remote Play: WebRTC watches the network (it aborts without this) and the
+         console's rumble plays on the vibrator. Both are granted at install. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The in-app updater opens the system installer on a downloaded release APK. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -112,6 +116,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Xbox Remote Play (beta): the stream of the user's console, full screen.
+             Main process; leaving it ends the session. -->
+        <activity
+            android:name="dev.kiwi360.frontend.xbox.stream.XboxStreamActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode" />
 
         <!-- Exported in debug builds only, so adb can boot a game directly with
              cvar.* extras; in release builds only the library starts it.
