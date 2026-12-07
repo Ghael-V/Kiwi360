@@ -10,6 +10,16 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -258,9 +268,12 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
     val requester = remember { FocusRequester() }
     val ready = prefs.getBoolean("notice_accepted", false) && auth.isSignedIn
     var error by remember { mutableStateOf<String?>(null) }
+    // Cancel stops the listing (the effect restarts and returns); retry starts it again.
+    var cancelled by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     // Listed again each time the section shows or the app comes back (a stream may have woken the console).
-    LaunchedEffect(ready, state.resumeTick) {
-        if (!ready) return@LaunchedEffect
+    LaunchedEffect(ready, state.resumeTick, cancelled, attempt) {
+        if (!ready || cancelled) return@LaunchedEffect
         try {
             state.xboxConsoles = XboxRemotePlay(auth.homeGrant()).consoles()
             error = null
@@ -279,10 +292,14 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
     }
     val big = unit * 2 + TILE_GAP
     val consoles = state.xboxConsoles.takeIf { ready }
-    val cloud = state.xboxCloud.takeIf { ready && consoles != null }.orEmpty()
-    // The tile focused last if it is still here, else the first one. The placeholder shown while
-    // listing keeps no key, so the first console gets the focus once the list arrives.
-    val keys = consoles.orEmpty().map { "xbox:${it.serverId}" } + "xbox:account" + cloud.map { "xcloud:${it.title.titleId}" }
+    // Nothing to show yet: the tiles wait under a prompt, so a press meant for the placeholder can't
+    // land on the console that replaces it. A list from before is shown while it is asked again.
+    val loading = ready && consoles == null && error == null && !cancelled
+    val cloud = state.xboxCloud.takeIf { ready && !loading }.orEmpty()
+    val failed = ready && !loading && consoles == null
+    // The tile focused last if it is still here, else the first one.
+    val keys = listOfNotNull("xbox:retry".takeIf { failed }) + consoles.orEmpty().map { "xbox:${it.serverId}" } +
+        "xbox:account" + cloud.map { "xcloud:${it.title.titleId}" }
     val focusKey = state.focusKey?.takeIf { it in keys } ?: keys.first()
     fun focusOf(key: String) = if (key == focusKey) requester else null
     val open = { state.screen = Screen.Xbox }
@@ -296,14 +313,23 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
                     onClick = open,
                 )
             }
-            consoles == null && error == null -> item {
-                ActionTile(
-                    stringResource(R.string.xbox_title), stringResource(R.string.xbox_loading), big, big, Kiwi.Slate,
-                    focusRequester = requester,
-                    onClick = open,
-                )
+            loading -> item {
+                ActionTile(stringResource(R.string.xbox_title), stringResource(R.string.xbox_loading), big, big, Kiwi.Slate) { }
             }
             else -> {
+                // Cancelled or failed with nothing listed: a way to ask again.
+                if (failed) item {
+                    ActionTile(
+                        stringResource(R.string.xbox_retry),
+                        error ?: stringResource(R.string.xbox_load_cancelled),
+                        big, big, Kiwi.GreenDeep,
+                        focusRequester = focusOf("xbox:retry"), onFocused = { state.focusKey = "xbox:retry" },
+                    ) {
+                        error = null
+                        cancelled = false
+                        attempt++
+                    }
+                }
                 items(consoles.orEmpty(), key = { it.serverId }) { console ->
                     val key = "xbox:${console.serverId}"
                     ConsolePivotTile(console, big, focusOf(key), { state.focusKey = key }) {
@@ -311,8 +337,9 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
                     }
                 }
                 item {
-                    val text = error ?: stringResource(
-                        if (consoles.isNullOrEmpty()) R.string.xbox_no_consoles else R.string.xbox_account_desc,
+                    val text = error.takeIf { !failed } ?: stringResource(
+                        // Said only when the list came back empty, not when it never came.
+                        if (consoles?.isEmpty() == true) R.string.xbox_no_consoles else R.string.xbox_account_desc,
                     )
                     ActionTile(
                         stringResource(R.string.xbox_account), text,
@@ -335,7 +362,57 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
             }
         }
     }
-    InitialFocus(requester, consoles?.size to cloud.size)
+    InitialFocus(requester, Triple(consoles?.size, cloud.size, loading))
+    if (loading) {
+        XboxLoadingPrompt(
+            onPivot = { state.pivot = (state.pivot + it).coerceIn(0, PIVOT_SETTINGS) },
+            onCancel = { cancelled = true },
+        )
+    }
+}
+
+/**
+ * The Xbox section's first listing, over the dimmed dashboard: what is going on and a way out, for a
+ * slow or broken connection. LB and RB still change the section.
+ */
+@Composable
+private fun XboxLoadingPrompt(onPivot: (Int) -> Unit, onCancel: () -> Unit) {
+    val requester = remember { FocusRequester() }
+    Dialog(onCancel, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.width(440.dp).clip(RoundedCornerShape(4.dp)).background(Kiwi.Slate)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.nativeKeyEvent.keyCode) {
+                        AndroidKeyEvent.KEYCODE_BUTTON_L1 -> onPivot(-1)
+                        AndroidKeyEvent.KEYCODE_BUTTON_R1 -> onPivot(1)
+                        AndroidKeyEvent.KEYCODE_BUTTON_B -> onCancel()
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                }
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircularProgressIndicator(Modifier.size(30.dp), color = Kiwi.GreenPale, strokeWidth = 3.dp)
+                Text(stringResource(R.string.xbox_loading), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Light)
+            }
+            MetroTile(180.dp, 48.dp, Kiwi.ButtonB, onCancel, focusRequester = requester) {
+                Row(
+                    Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // B cancels too.
+                    Box(Modifier.size(22.dp).clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.25f)), Alignment.Center) {
+                        Text("B", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(stringResource(R.string.import_cancel), color = Color.White, fontSize = 17.sp)
+                }
+            }
+        }
+    }
+    InitialFocus(requester)
 }
 
 /**

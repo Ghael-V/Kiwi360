@@ -496,6 +496,7 @@
     <string name="xbox_cloud_games">Cloud games:</string>
     <string name="xbox_cloud_loading">Looking for your cloud games…</string>
     <string name="xbox_cloud_none">No cloud games to play with this account.</string>
+    <string name="xbox_load_cancelled">Loading cancelled.</string>
     <string name="xbox_cloud_queue">%1$s: waiting in the cloud queue…</string>
     <string name="xbox_cloud_queue_time">%1$s: in the cloud queue, about %2$d min</string>
     <string name="pivot_xbox">xbox</string>
