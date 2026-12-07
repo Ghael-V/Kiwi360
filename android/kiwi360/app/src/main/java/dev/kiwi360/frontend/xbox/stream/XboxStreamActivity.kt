@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import dev.kiwi360.frontend.library.Library
 import dev.kiwi360.frontend.overlay.PhysicalGamepadWatcher
 import dev.kiwi360.frontend.xbox.XboxAuth
 import dev.kiwi360.frontend.xbox.XboxRemotePlay
@@ -63,6 +64,8 @@ class XboxStreamActivity : ComponentActivity() {
     private lateinit var renderer: SurfaceViewRenderer
     private lateinit var status: TextView
     private lateinit var statsView: TextView
+    /** The emulator's performance HUD option ("full", "fps" or "off"), which the stream follows too. */
+    private var hudMode = "fps"
 
     private var client: XboxRemotePlay? = null
     private var session: XboxRemotePlay.Session? = null
@@ -114,6 +117,7 @@ class XboxStreamActivity : ComponentActivity() {
             .getString(XboxTouchMode.PREF, XboxTouchMode.AUTO) ?: XboxTouchMode.AUTO
         padWatcher = PhysicalGamepadWatcher(this) { physicalPad = it }
         physicalPad = padWatcher.connected
+        hudMode = Library(this).hudMode
         // Top left with the on-screen pad, whose Back / ☰ / Start take the top centre.
         statsView = overlayText(11f).also {
             it.visibility = View.GONE
@@ -263,7 +267,7 @@ class XboxStreamActivity : ComponentActivity() {
         firstFrameAtMs = SystemClock.elapsedRealtime()
         mark("first frame")
         status.visibility = View.GONE
-        statsView.visibility = View.VISIBLE
+        if (hudMode != HUD_OFF) statsView.visibility = View.VISIBLE
     }
 
     /** Shows the error and leaves after a few seconds (the session is ended on the way out). */
@@ -327,7 +331,9 @@ class XboxStreamActivity : ComponentActivity() {
                     num("frameWidth").toInt(), num("frameHeight").toInt(), peer?.videoCodec ?: "?",
                     num("framesPerSecond"), mbps, decodeMs, jitterMs, rttMs, num("packetsLost").toLong(),
                 )
-                runOnUiThread { statsView.text = line }
+                // The log keeps the whole line whatever the HUD shows.
+                val shown = if (hudMode == HUD_FPS) String.format(java.util.Locale.ROOT, "%.0f fps", num("framesPerSecond")) else line
+                runOnUiThread { statsView.text = shown }
                 if (statsLogged++ % 5 == 0) Log.i(TAG, "Stats: $line")
             }
         }
@@ -517,6 +523,8 @@ class XboxStreamActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "Kiwi360-Xbox"
+        private const val HUD_FPS = "fps"
+        private const val HUD_OFF = "off"
         private const val EXTRA_SERVER_ID = "server_id"
         private const val EXTRA_NAME = "name"
         private const val EXTRA_MODEL = "model"
