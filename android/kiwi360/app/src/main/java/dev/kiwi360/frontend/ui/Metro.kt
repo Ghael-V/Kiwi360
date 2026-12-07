@@ -25,11 +25,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +79,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 
 /** Kiwi360 palette: a light, airy dashboard with the logo's green as accent. */
 object Kiwi {
@@ -148,8 +153,9 @@ fun MetroBackground(content: @Composable BoxScope.() -> Unit) {
 
 /**
  * Lowercase section titles; LB/RB or a tap switches between them. Each title
- * stays on one line and the strip runs off the screen when they don't fit (they
- * are longer in some languages), scrolling to keep the selected one in view.
+ * stays on one line. When they don't fit (they are longer in some languages, and
+ * on narrow screens) the strip shrinks to show them all, down to [MIN_PIVOT_SCALE];
+ * past that it runs off the screen, scrolling to keep the selected one in view.
  */
 @Composable
 fun PivotHeader(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -165,31 +171,49 @@ fun PivotHeader(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, mo
         }
         scroll.animateScrollTo(target)
     }
-    Row(
-        modifier.horizontalScroll(scroll, enabled = false),
-        horizontalArrangement = Arrangement.spacedBy(40.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        titles.forEachIndexed { index, title ->
-            val color by animateColorAsState(
-                if (index == selected) Kiwi.Ink else Kiwi.InkSoft.copy(alpha = 0.7f),
-                label = "pivot",
-            )
-            Text(
-                title,
-                color = color,
-                fontSize = 46.sp,
-                fontWeight = FontWeight.Light,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .onPlaced { val x = it.positionInParent().x.toInt(); bounds[index] = x..x + it.size.width }
-                    .focusProperties { canFocus = false }
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(index) },
-            )
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.merge(TextStyle(fontSize = PIVOT_FONT, fontWeight = FontWeight.Light))
+    val density = LocalDensity.current
+    // The strip's width at full size, in px.
+    val natural = remember(titles, style, density) {
+        titles.sumOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } +
+            with(density) { PIVOT_GAP.toPx() } * (titles.size - 1)
+    }
+    BoxWithConstraints(modifier) {
+        // 1 % to spare: each title rounds its width up on its own.
+        val scale = if (natural > 0) (constraints.maxWidth * 0.99f / natural).coerceIn(MIN_PIVOT_SCALE, 1f) else 1f
+        Row(
+            Modifier.horizontalScroll(scroll, enabled = false),
+            horizontalArrangement = Arrangement.spacedBy(PIVOT_GAP * scale),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            titles.forEachIndexed { index, title ->
+                val color by animateColorAsState(
+                    if (index == selected) Kiwi.Ink else Kiwi.InkSoft.copy(alpha = 0.7f),
+                    label = "pivot",
+                )
+                Text(
+                    title,
+                    color = color,
+                    fontSize = PIVOT_FONT * scale,
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .onPlaced { val x = it.positionInParent().x.toInt(); bounds[index] = x..x + it.size.width }
+                        .focusProperties { canFocus = false }
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(index) },
+                )
+            }
         }
     }
 }
+
+private val PIVOT_FONT = 46.sp
+private val PIVOT_GAP = 40.dp
+
+/** The smallest the section titles shrink to fit; below it they scroll. */
+private const val MIN_PIVOT_SCALE = 0.7f
 
 /**
  * A dashboard tile: flat colour, grows and gets a white frame when focused.

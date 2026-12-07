@@ -487,7 +487,7 @@
     <string name="xbox_stream_connecting">Connecting the stream… To leave, hold View + Menu.</string>
     <string name="xbox_stream_lost">Connection to the console lost.</string>
     <string name="xbox_stream_ended">The console ended the stream (%1$s).</string>
-    <string name="pivot_xbox">xbox cloud/remote</string>
+    <string name="pivot_xbox">xbox</string>
     <string name="xbox_account">Account and consoles</string>
     <string name="xbox_account_desc">Refresh the list or sign out</string>
 </resources>
