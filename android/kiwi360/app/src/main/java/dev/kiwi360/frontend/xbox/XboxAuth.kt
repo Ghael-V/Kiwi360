@@ -19,7 +19,10 @@ import org.json.JSONObject
  *    code. The app never sees the password.
  * 2. Xbox Live user token from the Microsoft access token ("d=" RPS ticket).
  * 3. XSTS for the streaming service (gssv) and, for the profile, for Xbox Live.
- * 4. gssv login for the "xhome" offering: the Remote Play bearer and its region.
+ * 4. gssv login for an offering: "xhome" (Remote Play) or, for Xbox Cloud Gaming, "xgpuweb"
+ *    (Game Pass), else "xgpuwebf2p" (free-to-play games only, no subscription): its bearer and region.
+ * 5. For a cloud session that asks for it (ReadyToConnect), the long play token (LPT) from Microsoft's
+ *    login, made from the same sign-in.
  *
  * Uses the client id of Microsoft's own Xbox app, as every open client does: Microsoft may change
  * or block it (docs/XBOX_CLOUD_REMOTE.md, §3.3).
@@ -36,7 +39,16 @@ class XboxAuth(context: Context) {
     )
 
     /** What Remote Play needs: the gssv bearer, its base URI, and who is signed in. */
-    data class HomeGrant(val gsToken: String, val baseUri: String, val expiresAtMs: Long, val gamertag: String?)
+    /** A gssv bearer for one [offering], and the base URI of the user's region for it. */
+    data class Grant(
+        val offering: String,
+        val gsToken: String,
+        val baseUri: String,
+        val expiresAtMs: Long,
+        val gamertag: String?,
+    ) {
+        val isCloud: Boolean get() = offering != OFFERING_HOME
+    }
 
     class SignInRequired(message: String) : Exception(message)
 
@@ -163,7 +175,15 @@ class XboxAuth(context: Context) {
         token.getJSONObject("DisplayClaims").getJSONArray("xui").getJSONObject(0).getString("uhs")
 
     /** The Remote Play bearer for the user's region, made from the stored sign-in. */
-    suspend fun homeGrant(): HomeGrant = withContext(Dispatchers.IO) {
+    suspend fun homeGrant(): Grant = grant(listOf(OFFERING_HOME))
+
+    /**
+     * The Xbox Cloud Gaming bearer: Game Pass's offering, else the free-to-play one, which every
+     * account gets (its catalog is the free-to-play games).
+     */
+    suspend fun cloudGrant(): Grant = grant(listOf(OFFERING_CLOUD, OFFERING_CLOUD_F2P))
+
+    private suspend fun grant(offerings: List<String>): Grant = withContext(Dispatchers.IO) {
         val user = try {
             userToken(accessToken())
         } catch (e: XboxHttpException) {
@@ -172,25 +192,61 @@ class XboxAuth(context: Context) {
         }
         val userToken = user.getString("Token")
         val streaming = xsts(userToken, "http://gssv.xboxlive.com/")
-        val home = JSONObject(
-            XboxHttp.checked(
-                "GSSV_LOGIN", HOME_LOGIN_URL, "POST",
-                JSONObject().put("token", streaming.getString("Token")).put("offeringId", "xhome").toString(),
-                headers = mapOf("x-gssv-client" to "XboxComBrowser"),
-            ),
-        )
-        val regions = home.getJSONObject("offeringSettings").getJSONArray("regions")
-        val region = (0 until regions.length()).map { regions.getJSONObject(it) }.firstOrNull { it.optBoolean("isDefault") }
-            ?: throw IllegalStateException("GSSV_LOGIN: no default region")
-        val baseUri = region.getString("baseUri").trimEnd('/')
-        val host = java.net.URI(baseUri).host.orEmpty()
-        require(baseUri.startsWith("https://") && host.endsWith(".xboxlive.com")) { "GSSV_LOGIN: unexpected region" }
-        val gamertag = runCatching { gamertag(userToken) }.getOrNull()
-        Log.i(TAG, "Remote Play grant for region ${region.optString("name")}")
-        HomeGrant(
-            home.getString("gsToken"), baseUri,
-            System.currentTimeMillis() + home.optLong("durationInSeconds", 3600) * 1000, gamertag,
-        )
+        var failure: Exception? = null
+        for (offering in offerings) {
+            val login = try {
+                JSONObject(
+                    XboxHttp.checked(
+                        "GSSV_LOGIN", "https://$offering.gssv-play-prod.xboxlive.com/v2/login/user", "POST",
+                        JSONObject().put("token", streaming.getString("Token")).put("offeringId", offering).toString(),
+                        headers = mapOf("x-gssv-client" to "XboxComBrowser"),
+                    ),
+                )
+            } catch (e: XboxHttpException) {
+                // Without Game Pass the cloud offering refuses the login; the next one may not.
+                Log.i(TAG, "Offering $offering refused (${e.status})")
+                failure = e
+                continue
+            }
+            val regions = login.getJSONObject("offeringSettings").getJSONArray("regions")
+            val region = (0 until regions.length()).map { regions.getJSONObject(it) }.firstOrNull { it.optBoolean("isDefault") }
+                ?: throw IllegalStateException("GSSV_LOGIN: no default region")
+            val baseUri = region.getString("baseUri").trimEnd('/')
+            val host = java.net.URI(baseUri).host.orEmpty()
+            require(baseUri.startsWith("https://") && host.endsWith(".xboxlive.com")) { "GSSV_LOGIN: unexpected region" }
+            val gamertag = runCatching { gamertag(userToken) }.getOrNull()
+            Log.i(TAG, "Grant for $offering, region ${region.optString("name")}")
+            return@withContext Grant(
+                offering, login.getString("gsToken"), baseUri,
+                System.currentTimeMillis() + login.optLong("durationInSeconds", 3600) * 1000, gamertag,
+            )
+        }
+        throw failure ?: IllegalStateException("GSSV_LOGIN: no offering")
+    }
+
+    /**
+     * The long play token a cloud session asks for when it is ReadyToConnect: Microsoft's login
+     * mints it from the stored refresh token. The refresh token it may return is not kept: the one
+     * from the sign-in stays the one the app refreshes with.
+     */
+    suspend fun transferToken(): String = withContext(Dispatchers.IO) {
+        val tokens = store.load() ?: throw SignInRequired("signed out")
+        val data = try {
+            JSONObject(
+                XboxHttp.checked(
+                    "LPT", TRANSFER_TOKEN_URL, "POST",
+                    XboxHttp.form(
+                        "client_id" to CLIENT_ID, "grant_type" to "refresh_token",
+                        "refresh_token" to tokens.refreshToken, "scope" to TRANSFER_SCOPE,
+                    ),
+                    "application/x-www-form-urlencoded",
+                ),
+            )
+        } catch (e: XboxHttpException) {
+            if (e.code == "invalid_grant") throw SignInRequired("session ended")
+            throw e
+        }
+        data.getString("access_token").takeIf { it.isNotBlank() } ?: throw IllegalStateException("LPT: empty token")
     }
 
     private fun gamertag(userToken: String): String? {
@@ -217,7 +273,11 @@ class XboxAuth(context: Context) {
         private const val TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
         private const val USER_AUTH_URL = "https://user.auth.xboxlive.com/user/authenticate"
         private const val XSTS_URL = "https://xsts.auth.xboxlive.com/xsts/authorize"
-        private const val HOME_LOGIN_URL = "https://xhome.gssv-play-prod.xboxlive.com/v2/login/user"
+        private const val TRANSFER_TOKEN_URL = "https://login.live.com/oauth20_token.srf"
+        private const val TRANSFER_SCOPE = "service::http://Passport.NET/purpose::PURPOSE_XBOX_CLOUD_CONSOLE_TRANSFER_TOKEN"
+        const val OFFERING_HOME = "xhome"
+        const val OFFERING_CLOUD = "xgpuweb"
+        const val OFFERING_CLOUD_F2P = "xgpuwebf2p"
         private const val PROFILE_URL = "https://profile.xboxlive.com/users/me/profile/settings?settings=Gamertag"
     }
 }

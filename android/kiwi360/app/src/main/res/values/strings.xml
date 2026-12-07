@@ -492,6 +492,8 @@
     <string name="xbox_stream_exit_title">Leave the stream?</string>
     <string name="xbox_stream_exit">Leave</string>
     <string name="xbox_stream_stay">Keep playing</string>
+    <string name="xbox_cloud_queue">%1$s: waiting in the cloud queue…</string>
+    <string name="xbox_cloud_queue_time">%1$s: in the cloud queue, about %2$d min</string>
     <string name="pivot_xbox">xbox</string>
     <string name="xbox_account">Account and consoles</string>
     <string name="xbox_account_desc">Refresh the list or sign out</string>

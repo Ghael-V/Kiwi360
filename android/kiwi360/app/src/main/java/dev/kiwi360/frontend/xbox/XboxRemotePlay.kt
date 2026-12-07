@@ -15,12 +15,29 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Remote Play to the user's own console over Microsoft's streaming service (gssv, "xhome"):
+ * Xbox streaming sessions over Microsoft's streaming service (gssv), for the offering of [grant]:
+ * Remote Play to the user's own console ("xhome", sessions under `/v5/sessions/home`) or Xbox Cloud
+ * Gaming ("xgpuweb"/"xgpuwebf2p", sessions under `/v5/sessions/cloud`, phase F2), which adds the
+ * catalog, the queue and the long play token.
+ *
+ * Remote Play:
  * console list, session start and its states up to Provisioned, the console's addresses, and the
  * end of the session (phase F0), and the WebRTC signalling over the same service: SDP offer and
  * answer, ICE candidates and the session keepalive (phase F1, docs/XBOX_CLOUD_REMOTE.md §4).
  */
-class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
+class XboxRemotePlay(private val grant: XboxAuth.Grant) {
+    private val sessionRoot = if (grant.isCloud) "/v5/sessions/cloud" else "/v5/sessions/home"
+
+    /** A game of the cloud catalog. [entitled] is null when the service doesn't say. */
+    data class CloudTitle(
+        val titleId: String,
+        val productId: String?,
+        val name: String,
+        val entitled: Boolean?,
+        val freeToPlay: Boolean,
+        val inputTypes: Set<String>,
+    )
+
     data class Console(
         val serverId: String,
         val name: String,
@@ -99,11 +116,27 @@ class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
     }
 
     /** Starts a session on [console] and waits until it is Provisioned. [onState] sees every state. */
-    suspend fun start(console: Console, onState: (String) -> Unit): Session = withContext(Dispatchers.IO) {
+    suspend fun start(console: Console, onState: (String) -> Unit): Session =
+        startSession("", console.serverId, onState) { error("CONNECT: not a cloud session") }
+
+    /**
+     * Starts [title] in the cloud and waits until it is Provisioned, through the queue
+     * (WaitingForResources) and the long play token the session may ask for ([transferToken]).
+     */
+    suspend fun startCloud(title: CloudTitle, onState: (String) -> Unit, transferToken: suspend () -> String): Session =
+        startSession(title.titleId, "", onState, transferToken)
+
+    private suspend fun startSession(
+        titleId: String,
+        serverId: String,
+        onState: (String) -> Unit,
+        transferToken: suspend () -> String,
+    ): Session = withContext(Dispatchers.IO) {
         val offsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
         val play = JSONObject()
-            .put("clientSessionId", "").put("titleId", "").put("systemUpdateGroup", "")
-            .put("serverId", console.serverId).put("fallbackRegionNames", JSONArray())
+            .put("clientSessionId", if (grant.isCloud) java.util.UUID.randomUUID().toString() else "")
+            .put("titleId", titleId).put("systemUpdateGroup", "")
+            .put("serverId", serverId).put("fallbackRegionNames", JSONArray())
             .put(
                 "settings",
                 JSONObject()
@@ -113,18 +146,21 @@ class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
                     .put("useIceConnection", false).put("timezoneOffsetMinutes", offsetMinutes)
                     .put("sdkType", "web").put("osName", "android"),
             )
-        // The console may allocate before the answer arrives: keep the path even if the caller cancels.
+        // The service may allocate before the answer arrives: keep the path even if the caller cancels.
         val path = withContext(NonCancellable) {
-            val answer = JSONObject(checked("PLAY", "/v5/sessions/home/play", "POST", play))
+            val answer = JSONObject(checked("PLAY", "$sessionRoot/play", "POST", play))
             val raw = "/" + answer.getString("sessionPath").trimStart('/')
             val full = if (raw.startsWith("/v5/")) raw else "/v5$raw"
-            require(full.matches(Regex("/v5/sessions/home/[A-Za-z0-9_-]{1,100}"))) { "PLAY: unexpected session path" }
+            require(full.matches(Regex(Regex.escape(sessionRoot) + "/[A-Za-z0-9_-]{1,100}"))) { "PLAY: unexpected session path" }
             full
         }
         val session = Session(path)
-        Log.i(TAG, "Session started on ${console.model ?: "console"}")
-        val deadline = System.currentTimeMillis() + 90_000
+        Log.i(TAG, if (grant.isCloud) "Cloud session started" else "Session started on a console")
+        // The cloud queue can take a while; a console answers within seconds.
+        val deadline = System.currentTimeMillis() + if (grant.isCloud) 15 * 60_000 else 90_000
         var last = ""
+        var connectSent = false
+        var lastEstimateMs = 0L
         while (System.currentTimeMillis() < deadline) {
             val state = JSONObject(checked("STATE", "$path/state"))
             val name = state.optString("state")
@@ -135,6 +171,19 @@ class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
             }
             when (name) {
                 "Provisioned" -> return@withContext session
+                "ReadyToConnect" -> if (!connectSent) {
+                    checked("CONNECT", "$path/connect", "POST", JSONObject().put("userToken", transferToken()))
+                    connectSent = true
+                    Log.i(TAG, "Connect sent")
+                }
+                "WaitingForResources" -> if (grant.isCloud && System.currentTimeMillis() - lastEstimateMs > 30_000) {
+                    lastEstimateMs = System.currentTimeMillis()
+                    runCatching { JSONObject(checked("WAITTIME", "/v1/waittime/$titleId")) }.getOrNull()?.let {
+                        val seconds = it.optInt("estimatedTotalWaitTimeInSeconds", -1)
+                        Log.i(TAG, "Queue: about $seconds s")
+                        if (seconds >= 0) onState("$name:$seconds")
+                    }
+                }
                 "Failed" -> {
                     val details = state.optJSONObject("errorDetails")
                     throw SessionFailed(
@@ -147,6 +196,32 @@ class XboxRemotePlay(private val grant: XboxAuth.HomeGrant) {
             delay(1000)
         }
         throw SessionFailed(last, "timeout in state $last")
+    }
+
+    /** The cloud games this account played last, newest first (`/v2/titles/mru`). */
+    suspend fun recentTitleIds(): List<String> = withContext(Dispatchers.IO) {
+        val results = JSONObject(checked("RECENT", "/v2/titles/mru?mr=25")).optJSONArray("results") ?: JSONArray()
+        (0 until results.length()).mapNotNull { results.optJSONObject(it)?.optString("titleId")?.takeIf { id -> id.isNotBlank() } }
+    }
+
+    /** The cloud catalog this account can play (`/v2/titles`): Game Pass's, or the free-to-play games. */
+    suspend fun titles(): List<CloudTitle> = withContext(Dispatchers.IO) {
+        val body = checked("TITLES", "/v2/titles")
+        val results = JSONObject(body).optJSONArray("results") ?: JSONArray()
+        (0 until results.length()).mapNotNull { i ->
+            val e = results.optJSONObject(i) ?: return@mapNotNull null
+            val id = e.optString("titleId").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,100}")) } ?: return@mapNotNull null
+            val d = e.optJSONObject("details")
+            fun text(o: JSONObject?, key: String) = o?.optString(key)?.takeIf { it.isNotBlank() && it != "null" }
+            val inputs = d?.optJSONArray("supportedInputTypes")
+            CloudTitle(
+                id, text(d, "productId") ?: text(e, "productId"),
+                text(d, "productTitle") ?: text(d, "name") ?: id,
+                d?.takeIf { it.has("hasEntitlement") }?.optBoolean("hasEntitlement"),
+                d?.optBoolean("isFreeInStore", false) == true,
+                (0 until (inputs?.length() ?: 0)).mapNotNull { inputs?.optString(it) }.toSet(),
+            )
+        }.distinctBy { it.titleId }
     }
 
     suspend fun serverDetails(session: Session): ServerDetails = withContext(Dispatchers.IO) {

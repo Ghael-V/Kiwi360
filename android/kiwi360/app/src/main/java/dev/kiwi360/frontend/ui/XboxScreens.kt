@@ -51,7 +51,7 @@ private sealed interface XboxStage {
     data object SignedOut : XboxStage
     class Code(val code: XboxAuth.DeviceCode) : XboxStage
     data object Loading : XboxStage
-    class Ready(val grant: XboxAuth.HomeGrant, val consoles: List<XboxRemotePlay.Console>) : XboxStage
+    class Ready(val grant: XboxAuth.Grant, val consoles: List<XboxRemotePlay.Console>) : XboxStage
     class Error(val text: String) : XboxStage
 }
 

@@ -141,16 +141,19 @@ class XboxStreamActivity : ComponentActivity() {
         )
         setContentView(root)
         hideSystemBars()
+        val name = intent.getStringExtra(EXTRA_NAME) ?: "Xbox"
         val serverId = intent.getStringExtra(EXTRA_SERVER_ID)
-        if (serverId == null) {
-            finish()
-            return
+        val titleId = intent.getStringExtra(EXTRA_TITLE_ID)
+        val target = when {
+            serverId != null -> Target.Console(XboxRemotePlay.Console(serverId, name, intent.getStringExtra(EXTRA_MODEL), "On", true))
+            titleId != null -> Target.Cloud(XboxRemotePlay.CloudTitle(titleId, null, name, null, false, emptySet()))
+            else -> {
+                finish()
+                return
+            }
         }
-        val console = XboxRemotePlay.Console(
-            serverId, intent.getStringExtra(EXTRA_NAME) ?: "Xbox", intent.getStringExtra(EXTRA_MODEL), "On", true,
-        )
         getSystemService(InputManager::class.java)?.registerInputDeviceListener(deviceListener, null)
-        scope.launch { connect(console) }
+        scope.launch { connect(target) }
     }
 
     private val deviceListener = object : InputManager.InputDeviceListener {
@@ -174,13 +177,37 @@ class XboxStreamActivity : ComponentActivity() {
         status.text = text
     }
 
-    private suspend fun connect(console: XboxRemotePlay.Console) {
+    /** What the stream plays: the user's console (Remote Play) or a game in the cloud. */
+    private sealed interface Target {
+        val name: String
+
+        class Console(val console: XboxRemotePlay.Console) : Target {
+            override val name get() = console.name
+        }
+
+        class Cloud(val title: XboxRemotePlay.CloudTitle) : Target {
+            override val name get() = title.name
+        }
+    }
+
+    private suspend fun connect(target: Target) {
         startedAtMs = SystemClock.elapsedRealtime()
         try {
-            show(getString(R.string.xbox_starting, console.name))
-            val grant = XboxAuth(this).homeGrant()
-            val rp = XboxRemotePlay(grant).also { client = it }
-            val s = rp.start(console) { state -> runOnUiThread { show("${console.name}: $state") } }
+            show(getString(R.string.xbox_starting, target.name))
+            val auth = XboxAuth(this)
+            val onState = { state: String -> runOnUiThread { show(stateText(target, state)) } }
+            val s: XboxRemotePlay.Session
+            val rp: XboxRemotePlay
+            when (target) {
+                is Target.Console -> {
+                    rp = XboxRemotePlay(auth.homeGrant()).also { client = it }
+                    s = rp.start(target.console, onState)
+                }
+                is Target.Cloud -> {
+                    rp = XboxRemotePlay(auth.cloudGrant()).also { client = it }
+                    s = rp.startCloud(target.title, onState) { auth.transferToken() }
+                }
+            }
             session = s
             mark("provisioned")
 
@@ -215,6 +242,20 @@ class XboxStreamActivity : ComponentActivity() {
                 if (e is XboxAuth.SignInRequired) getString(R.string.xbox_sign_in_again)
                 else getString(R.string.xbox_error, e.message ?: e.javaClass.simpleName),
             )
+        }
+    }
+
+    /** A session state as the player reads it; the queue says how long it may take. */
+    private fun stateText(target: Target, state: String): String {
+        val name = state.substringBefore(':')
+        val seconds = state.substringAfter(':', "").toIntOrNull()
+        return when {
+            name == "WaitingForResources" && target is Target.Cloud -> if (seconds != null && seconds > 0) {
+                getString(R.string.xbox_cloud_queue_time, target.name, (seconds + 59) / 60)
+            } else {
+                getString(R.string.xbox_cloud_queue, target.name)
+            }
+            else -> "${target.name}: $name"
         }
     }
 
@@ -484,6 +525,7 @@ class XboxStreamActivity : ComponentActivity() {
         private const val EXTRA_SERVER_ID = "server_id"
         private const val EXTRA_NAME = "name"
         private const val EXTRA_MODEL = "model"
+        private const val EXTRA_TITLE_ID = "title_id"
         private const val EXIT_HOLD_MS = 1000L
 
         // The honest Android profile asks for 720p (docs/XBOX_CLOUD_REMOTE.md §5).
@@ -496,6 +538,15 @@ class XboxStreamActivity : ComponentActivity() {
                     .putExtra(EXTRA_SERVER_ID, console.serverId)
                     .putExtra(EXTRA_NAME, console.name)
                     .putExtra(EXTRA_MODEL, console.model),
+            )
+        }
+
+        /** Plays [title] in Xbox Cloud Gaming. */
+        fun start(context: Context, title: XboxRemotePlay.CloudTitle) {
+            context.startActivity(
+                Intent(context, XboxStreamActivity::class.java)
+                    .putExtra(EXTRA_TITLE_ID, title.titleId)
+                    .putExtra(EXTRA_NAME, title.name),
             )
         }
     }
