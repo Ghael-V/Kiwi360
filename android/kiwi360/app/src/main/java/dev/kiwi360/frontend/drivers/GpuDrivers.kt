@@ -5,6 +5,7 @@ package dev.kiwi360.frontend.drivers
 
 import android.content.Context
 import androidx.annotation.StringRes
+import dev.kiwi360.frontend.aiconfig.AiConfigClient
 import jp.xenia.emulator.R
 import org.json.JSONArray
 import org.json.JSONObject
@@ -148,9 +149,12 @@ class GpuDriverStore(context: Context) {
      * Installs the driver packages shipped in the APK (assets/drivers/\*.zip) the
      * first time each installed APK runs (a rebuilt driver of the same version
      * ships without a version bump, so the install time is the stamp); a bundled
-     * driver the user deleted stays deleted until the next update. While the user hasn't chosen a default
-     * driver, the first bundled one becomes the default on Qualcomm (KGSL) GPUs,
-     * which are the ones these Turnip builds run on.
+     * driver the user deleted stays deleted until the next update.
+     *
+     * On that first run the default driver is decided again, unless the user
+     * chose one: the bundled driver on Adreno 8xx, the GPUs it is built for, and
+     * the system driver elsewhere. A bundled driver an earlier version shipped is
+     * removed when neither the default nor a game uses it.
      */
     fun installBundled(context: Context) {
         val packages = try {
@@ -159,13 +163,19 @@ class GpuDriverStore(context: Context) {
             null
         } ?: return
         val installStamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        // Every driver id installed from the APK, this version's and earlier ones'.
+        val bundledIds = prefs.all.mapNotNull { (key, value) ->
+            if (key.startsWith(KEY_BUNDLED_PREFIX) && key.endsWith(KEY_BUNDLED_ID)) value as? String else null
+        }.filter { it.isNotEmpty() }.toSet()
         var firstBundled: GpuDriver? = null
+        var updated = false
         for (name in packages) {
             val key = KEY_BUNDLED_PREFIX + name
             val installedId = prefs.getString(key + KEY_BUNDLED_ID, "") ?: ""
             val driver = if (prefs.getLong(key, -1L) == installStamp) {
                 find(installedId)
             } else {
+                updated = true
                 try {
                     context.assets.open("$BUNDLED_DIR/$name").use { install(it) }.also {
                         prefs.edit().putLong(key, installStamp).putString(key + KEY_BUNDLED_ID, it.id).apply()
@@ -176,11 +186,40 @@ class GpuDriverStore(context: Context) {
             }
             if (firstBundled == null) firstBundled = driver
         }
-        val bundled = firstBundled ?: return
-        if (!prefs.contains(KEY_DEFAULT) && File(KGSL_DEVICE).exists()) {
-            defaultDriverId = bundled.id
+        if (!updated) return
+        // The default is the user's when they picked it: not the one set here last
+        // time, nor (before the marker existed) a driver from the APK.
+        val current = defaultDriverId
+        val auto = prefs.getString(KEY_AUTO_DEFAULT, null)
+        val userChose = prefs.contains(KEY_DEFAULT) &&
+            (if (auto != null) current != auto else current !in bundledIds)
+        if (!userChose) {
+            val target = firstBundled?.id?.takeIf { isAdreno8xx() } ?: ""
+            prefs.edit().putString(KEY_DEFAULT, target).putString(KEY_AUTO_DEFAULT, target).apply()
+        }
+        removeOldBundled(packages)
+    }
+
+    /** Drivers an earlier APK shipped and this one doesn't, unless the default or a game uses them. */
+    private fun removeOldBundled(packages: List<String>) {
+        val shipped = packages.map { KEY_BUNDLED_PREFIX + it }.toSet()
+        val inUse = gameOverrides().values.toSet() + defaultDriverId
+        val stale = prefs.all.keys.filter {
+            it.startsWith(KEY_BUNDLED_PREFIX) && !it.endsWith(KEY_BUNDLED_ID) && it !in shipped
+        }
+        for (key in stale) {
+            val id = prefs.getString(key + KEY_BUNDLED_ID, "") ?: ""
+            if (id in inUse) continue
+            // A driver of the same version the APK ships now is that one: keep it.
+            if (packages.any { prefs.getString(KEY_BUNDLED_PREFIX + it + KEY_BUNDLED_ID, "") == id }) continue
+            find(id)?.let { delete(it) }
+            prefs.edit().remove(key).remove(key + KEY_BUNDLED_ID).apply()
         }
     }
+
+    /** Adreno 8xx, from the GPU name OpenGL ES reports; false off Qualcomm (KGSL). */
+    private fun isAdreno8xx(): Boolean =
+        File(KGSL_DEVICE).exists() && AiConfigClient.gpuFamily(AiConfigClient.gpuName()) == "adreno8xx"
 
     private fun uniqueId(driver: GpuDriver): String {
         val base = (driver.version.ifEmpty { driver.name })
@@ -258,6 +297,8 @@ class GpuDriverStore(context: Context) {
         private const val KEY_GAME_PREFIX = "game:"
         private const val KEY_BUNDLED_PREFIX = "bundled:"
         private const val KEY_BUNDLED_ID = ":id"
+        /** The default driver installBundled set itself, so a later one can tell it from the user's. */
+        private const val KEY_AUTO_DEFAULT = "auto_default"
         private const val BUNDLED_DIR = "drivers"
         private const val KGSL_DEVICE = "/sys/class/kgsl/kgsl-3d0"
         private const val MAX_PACKAGE_BYTES = 256L * 1024 * 1024

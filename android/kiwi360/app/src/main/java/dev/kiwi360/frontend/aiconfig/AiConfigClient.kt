@@ -107,6 +107,9 @@ object AiConfigClient {
         }
     }.getOrDefault("" to "").also { if (it.first.isNotEmpty()) glInfo = it }
 
+    /** The GPU's name as OpenGL ES reports it, e.g. "Adreno (TM) 830"; "" if unknown. */
+    fun gpuName(): String = glStrings().first
+
     /** The Vulkan version the system driver supports (FEATURE_VULKAN_HARDWARE_VERSION), e.g. "1.3.0". */
     private fun vulkanVersion(context: Context): String {
         val feature = context.packageManager.systemAvailableFeatures
