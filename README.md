@@ -66,6 +66,8 @@ recommended-settings schema by `android/kiwi360/tools/ai-schema/gen_schema.py`.
 
 ## License
 
+<!-- REUSE-IgnoreStart -->
+
 - **Xenia and Xenia Edge** code, including Kiwi360's changes inside their files, is under the BSD 3-Clause license
   ([LICENSE](LICENSE)).
 - **Kiwi360's own files** (those carrying `SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0`) are under the
@@ -74,8 +76,11 @@ recommended-settings schema by `android/kiwi360/tools/ai-schema/gen_schema.py`.
   [LICENSES/](LICENSES).
 - **Third-party components** keep their own licenses: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). LGPL libraries
   (FFmpeg, libmspack) are shipped as separate shared libraries, with their source offered alongside each release.
+  Six Xbox streaming files ported from xCloudNative stay under the MIT license.
 
 Every file states its license in an SPDX header or in a `REUSE.toml`.
+
+<!-- REUSE-IgnoreEnd -->
 
 ## Credits
 

@@ -1,0 +1,10 @@
+DXBCChecksum.h and DXBCChecksum.cpp (third_party/dxbc)
+
+Copyright 2008-2016 (c), Advanced Micro Devices, Inc. All rights reserved.
+Author: AMD Developer Tools Team.
+
+The files state no license terms beyond the notice above. They come with
+Xenia, which includes them as they are (with the Windows.h dependency
+removed), and they are built only into the Windows Direct3D 12 backend:
+nothing of them is built into Kiwi360 for Android. Their MD5 code is under
+the RSA Data Security, Inc. MD5 license (RSA-MD).

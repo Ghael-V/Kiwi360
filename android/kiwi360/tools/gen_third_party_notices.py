@@ -46,6 +46,48 @@ def mesa_mit():
     return text.split("License-Text:", 1)[1].strip("\n")
 
 
+# The components the prebuilt WebRTC library (io.github.webrtc-sdk:android)
+# includes, after WebRTC's own tools_webrtc/libs/generate_licenses.py, with
+# their license texts copied in tools/licenses/webrtc.
+WEBRTC_PARTS = [
+    ("WebRTC", ["webrtc_LICENSE", "webrtc_PATENTS"]),
+    ("Abseil", ["abseil"]),
+    ("BoringSSL", ["boringssl"]),
+    ("fiat-crypto (in BoringSSL)", ["fiat"]),
+    ("CRC32C", ["crc32c"]),
+    ("dav1d", ["dav1d"]),
+    ("libaom", ["libaom", "libaom_PATENTS"]),
+    ("libvpx", ["libvpx", "libvpx_PATENTS"]),
+    ("libyuv", ["libyuv"]),
+    ("Opus", ["opus"]),
+    ("libSRTP", ["libsrtp"]),
+    ("RNNoise", ["rnnoise"]),
+    ("PFFFT", ["pffft"]),
+    ("zlib", ["zlib"]),
+    ("JNI Zero", ["jni_zero"]),
+    ("libc++, libc++abi and libunwind", ["llvm_libcxx"]),
+    ("base64", ["base64"]),
+    ("sigslot", ["sigslot"]),
+    ("FFT (Mark Olesen)", ["fft"]),
+    ("G.711 and G.722 (SpanDSP)", ["g711", "g722"]),
+    ("Ooura FFT", ["ooura"]),
+    ("spl_sqrt_floor", ["spl_sqrt_floor"]),
+    ("PortAudio ring buffer", ["portaudio"]),
+]
+
+
+def webrtc():
+    rule = "-" * 72
+    parts = ["The prebuilt WebRTC library for Android (io.github.webrtc-sdk:"
+             "android 137.7151.05) and the components it includes:"]
+    for name, files in WEBRTC_PARTS:
+        texts = [read(os.path.join(HERE, "licenses", "webrtc", f + ".txt"))
+                 for f in files]
+        parts.append("%s\n%s\n%s\n\n%s" % (rule, name, rule,
+                                           "\n\n".join(texts)))
+    return "\n\n".join(parts)
+
+
 LGPL_NOTE = (
     "Used under the GNU Lesser General Public License 2.1 as separate shared "
     "libraries in the APK ({libs}), which can be replaced with modified "
@@ -128,6 +170,10 @@ COMPONENTS = [
      "Apache-2.0",
      lambda: "Copyright The Android Open Source Project and JetBrains s.r.o.\n\n"
      + tp("Vulkan-Headers", "LICENSES", "Apache-2.0.txt")),
+    ("WebRTC", "Xbox Remote Play and Xbox Cloud Gaming streams",
+     "BSD-3-Clause and others", webrtc),
+    ("xCloudNative", "Xbox streaming protocol code ported to Kiwi360", "MIT",
+     lambda: read(os.path.join(HERE, "licenses", "xCloudNative_MIT.txt"))),
     ("DM Sans", "Interface font", "OFL-1.1",
      lambda: read(os.path.join(APP, "app", "src", "main", "assets", "licenses",
                                "OFL-DMSans.txt"))),

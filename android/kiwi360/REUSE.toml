@@ -48,3 +48,57 @@ SPDX-License-Identifier = "MIT"
 path = ["gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"]
 SPDX-FileCopyrightText = "Copyright Gradle, Inc."
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+# Copies of the license texts of WebRTC and of the components its prebuilt
+# library includes, for THIRD_PARTY_NOTICES (tools/gen_third_party_notices.py).
+path = [
+    "tools/licenses/webrtc/webrtc_*.txt", "tools/licenses/webrtc/libvpx*.txt",
+    "tools/licenses/webrtc/libyuv.txt", "tools/licenses/webrtc/crc32c.txt",
+    "tools/licenses/webrtc/opus.txt", "tools/licenses/webrtc/rnnoise.txt",
+    "tools/licenses/webrtc/libsrtp.txt", "tools/licenses/webrtc/jni_zero.txt",
+]
+SPDX-FileCopyrightText = "Copyright the WebRTC, WebM, LibYuv, CRC32C, Opus, RNNoise, libSRTP and Chromium authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["tools/licenses/webrtc/dav1d.txt", "tools/licenses/webrtc/libaom*.txt"]
+SPDX-FileCopyrightText = "Copyright VideoLAN and dav1d authors, and the Alliance for Open Media"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = ["tools/licenses/webrtc/abseil.txt", "tools/licenses/webrtc/boringssl.txt", "tools/licenses/webrtc/fiat.txt"]
+SPDX-FileCopyrightText = "Copyright the Abseil, BoringSSL and fiat-crypto authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "tools/licenses/webrtc/llvm_libcxx.txt"
+SPDX-FileCopyrightText = "Copyright the LLVM Project contributors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = "tools/licenses/webrtc/zlib.txt"
+SPDX-FileCopyrightText = "Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "tools/licenses/webrtc/portaudio.txt"
+SPDX-FileCopyrightText = "Copyright (c) 1999-2000 Ross Bencina and Phil Burk"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+    "tools/licenses/webrtc/base64.txt", "tools/licenses/webrtc/sigslot.txt",
+    "tools/licenses/webrtc/fft.txt", "tools/licenses/webrtc/g711.txt",
+    "tools/licenses/webrtc/g722.txt", "tools/licenses/webrtc/ooura.txt",
+    "tools/licenses/webrtc/spl_sqrt_floor.txt", "tools/licenses/webrtc/pffft.txt",
+]
+SPDX-FileCopyrightText = "Copyright Bob Withers, Sarah Thompson, Mark Olesen, Steve Underwood, Takuya Ooura, Wilco Dijkstra and Julien Pommier"
+SPDX-License-Identifier = "LicenseRef-WebRTC-third-party"
+
+[[annotations]]
+# The license of xCloudNative, the Xbox streaming code ported in
+# app/src/main/java/dev/kiwi360/frontend/xbox (files under MIT).
+path = "tools/licenses/xCloudNative_MIT.txt"
+SPDX-FileCopyrightText = "Copyright (c) 2026 Ricardex742"
+SPDX-License-Identifier = "MIT"
