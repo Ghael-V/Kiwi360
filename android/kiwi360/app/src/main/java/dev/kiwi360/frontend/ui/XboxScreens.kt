@@ -107,8 +107,7 @@ internal fun XboxScreen(state: AppState) {
     LaunchedEffect(stage is XboxStage.Loading, refresh) {
         if (stage !is XboxStage.Loading) return@LaunchedEffect
         stage = try {
-            val grant = auth.homeGrant()
-            XboxStage.Ready(grant, XboxRemotePlay(grant).consoles())
+            auth.withGrant(cloud = false) { grant -> XboxStage.Ready(grant, XboxRemotePlay(grant).consoles()) }
         } catch (e: Exception) {
             if (e is XboxAuth.SignInRequired) XboxStage.SignedOut else XboxStage.Error(failText(e))
         }
@@ -206,8 +205,10 @@ internal fun XboxScreen(state: AppState) {
                 }
                 is XboxStage.Ready -> {
                     item {
+                        // Asked apart, after the consoles: the profile is one more call the list doesn't need.
+                        val gamertag by produceState<String?>(null) { value = auth.gamertag() }
                         Paragraph(
-                            current.grant.gamertag?.let { stringResource(R.string.xbox_signed_in_as, it) }
+                            gamertag?.let { stringResource(R.string.xbox_signed_in_as, it) }
                                 ?: stringResource(R.string.xbox_signed_in),
                         )
                     }
@@ -275,7 +276,7 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
     LaunchedEffect(ready, state.resumeTick, cancelled, attempt) {
         if (!ready || cancelled) return@LaunchedEffect
         try {
-            state.xboxConsoles = XboxRemotePlay(auth.homeGrant()).consoles()
+            state.xboxConsoles = auth.withGrant(cloud = false) { XboxRemotePlay(it).consoles() }
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -422,10 +423,12 @@ private fun XboxLoadingPrompt(onPivot: (Int) -> Unit, onCancel: () -> Unit) {
  */
 internal suspend fun loadCloudGames(state: AppState, auth: XboxAuth) {
     try {
-        val rp = XboxRemotePlay(auth.cloudGrant())
-        val playable = state.xboxCloudCatalog
-            ?: rp.titles().filter { it.entitled == true || it.freeToPlay }.also { state.xboxCloudCatalog = it }
-        val recent = runCatching { rp.recentTitleIds() }.getOrDefault(emptyList())
+        val (playable, recent) = auth.withGrant(cloud = true) { grant ->
+            val rp = XboxRemotePlay(grant)
+            val playable = state.xboxCloudCatalog
+                ?: rp.titles().filter { it.entitled == true || it.freeToPlay }.also { state.xboxCloudCatalog = it }
+            playable to runCatching { rp.recentTitleIds() }.getOrDefault(emptyList())
+        }
         state.xboxCloud = cloudShelf(playable, recent, state.xboxCloud.orEmpty())
     } catch (e: CancellationException) {
         throw e

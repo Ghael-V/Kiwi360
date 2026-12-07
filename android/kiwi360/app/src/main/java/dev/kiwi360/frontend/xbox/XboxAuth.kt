@@ -7,9 +7,12 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 
 /**
  * Signs in to Xbox Live for Remote Play, the way the open clients do it today (protocol as
@@ -23,6 +26,9 @@ import org.json.JSONObject
  *    (Game Pass), else "xgpuwebf2p" (free-to-play games only, no subscription): its bearer and region.
  * 5. For a cloud session that asks for it (ReadyToConnect), the long play token (LPT) from Microsoft's
  *    login, made from the same sign-in.
+ *
+ * The tokens of steps 2 to 4 are kept until shortly before they expire (in memory and, sealed, in
+ * [XboxTokenStore]): each step costs about a second, and opening the Xbox section walked all of them.
  *
  * Uses the client id of Microsoft's own Xbox app, as every open client does: Microsoft may change
  * or block it (docs/XBOX_CLOUD_REMOTE.md, §3.3).
@@ -38,14 +44,12 @@ class XboxAuth(context: Context) {
         val expiresAtMs: Long,
     )
 
-    /** What Remote Play needs: the gssv bearer, its base URI, and who is signed in. */
     /** A gssv bearer for one [offering], and the base URI of the user's region for it. */
     data class Grant(
         val offering: String,
         val gsToken: String,
         val baseUri: String,
         val expiresAtMs: Long,
-        val gamertag: String?,
     ) {
         val isCloud: Boolean get() = offering != OFFERING_HOME
     }
@@ -54,7 +58,33 @@ class XboxAuth(context: Context) {
 
     val isSignedIn: Boolean get() = store.load() != null
 
-    fun signOut() = store.clear()
+    fun signOut() {
+        store.clear()
+        session = null
+    }
+
+    /** Drops the kept Xbox tokens (not the sign-in): the next call makes them again. */
+    private fun forgetXboxTokens() {
+        store.clearSession()
+        session = JSONObject()
+    }
+
+    /**
+     * Runs [block] with a grant for Remote Play or, if [cloud], for Xbox Cloud Gaming. A kept grant
+     * the service refuses (401: revoked before its time) is dropped and [block] runs once more with
+     * a new one.
+     */
+    suspend fun <T> withGrant(cloud: Boolean, block: suspend (Grant) -> T): T {
+        val grant = if (cloud) cloudGrant() else homeGrant()
+        return try {
+            block(grant)
+        } catch (e: XboxHttpException) {
+            if (e.status != 401) throw e
+            Log.i(TAG, "Kept tokens refused (${e.stage}), making new ones")
+            lock.withLock { forgetXboxTokens() }
+            block(if (cloud) cloudGrant() else homeGrant())
+        }
+    }
 
     suspend fun requestDeviceCode(): DeviceCode = withContext(Dispatchers.IO) {
         val data = JSONObject(
@@ -184,14 +214,15 @@ class XboxAuth(context: Context) {
     suspend fun cloudGrant(): Grant = grant(listOf(OFFERING_CLOUD, OFFERING_CLOUD_F2P))
 
     private suspend fun grant(offerings: List<String>): Grant = withContext(Dispatchers.IO) {
-        val user = try {
-            userToken(accessToken())
-        } catch (e: XboxHttpException) {
-            if (e.status != 401) throw e
-            userToken(accessToken(forceRefresh = true))
+        // One at a time: Remote Play and the cloud ask together, and the second takes what the first made.
+        val streaming = lock.withLock {
+            for (offering in offerings) {
+                kept("grant:$offering")?.let {
+                    return@withContext it.toGrant(offering, session().getJSONObject("grant:$offering").optLong("x"))
+                }
+            }
+            kept("xsts") ?: xsts(user().getString("Token"), GSSV_RELYING_PARTY).also { keep("xsts", it, notAfter(it)) }
         }
-        val userToken = user.getString("Token")
-        val streaming = xsts(userToken, "http://gssv.xboxlive.com/")
         var failure: Exception? = null
         for (offering in offerings) {
             val login = try {
@@ -214,15 +245,59 @@ class XboxAuth(context: Context) {
             val baseUri = region.getString("baseUri").trimEnd('/')
             val host = java.net.URI(baseUri).host.orEmpty()
             require(baseUri.startsWith("https://") && host.endsWith(".xboxlive.com")) { "GSSV_LOGIN: unexpected region" }
-            val gamertag = runCatching { gamertag(userToken) }.getOrNull()
             Log.i(TAG, "Grant for $offering, region ${region.optString("name")}")
-            return@withContext Grant(
+            val grant = Grant(
                 offering, login.getString("gsToken"), baseUri,
-                System.currentTimeMillis() + login.optLong("durationInSeconds", 3600) * 1000, gamertag,
+                System.currentTimeMillis() + login.optLong("durationInSeconds", 3600) * 1000,
             )
+            lock.withLock {
+                keep("grant:$offering", JSONObject().put("gsToken", grant.gsToken).put("baseUri", grant.baseUri), grant.expiresAtMs)
+            }
+            return@withContext grant
         }
         throw failure ?: IllegalStateException("GSSV_LOGIN: no offering")
     }
+
+    /** The signed-in gamertag, asked once and kept with the Xbox tokens; null if the profile won't say. */
+    suspend fun gamertag(): String? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            session().optString("gamertag").takeIf { it.isNotBlank() }
+                ?: runCatching { profileGamertag(user().getString("Token")) }.getOrNull()?.also {
+                    session().put("gamertag", it)
+                    store.saveSession(session())
+                }
+        }
+    }
+
+    /** The Xbox Live user token, kept or made from the Microsoft access token. Under [lock]. */
+    private fun user(): JSONObject = kept("user") ?: run {
+        try {
+            userToken(accessToken())
+        } catch (e: XboxHttpException) {
+            if (e.status != 401) throw e
+            userToken(accessToken(forceRefresh = true))
+        }
+    }.also { keep("user", it, notAfter(it)) }
+
+    private fun session(): JSONObject = session ?: (store.loadSession() ?: JSONObject()).also { session = it }
+
+    /** The kept value of [key] if it has some time left. Under [lock]. */
+    private fun kept(key: String): JSONObject? {
+        val entry = session().optJSONObject(key) ?: return null
+        return entry.optJSONObject("v")?.takeIf { entry.optLong("x") - System.currentTimeMillis() > KEEP_MARGIN_MS }
+    }
+
+    /** Keeps [value] until [expiresAtMs]. Under [lock]. */
+    private fun keep(key: String, value: JSONObject, expiresAtMs: Long) {
+        session().put(key, JSONObject().put("v", value).put("x", expiresAtMs))
+        store.saveSession(session())
+    }
+
+    private fun notAfter(token: JSONObject): Long =
+        runCatching { Instant.parse(token.getString("NotAfter")).toEpochMilli() }.getOrDefault(0L)
+
+    private fun JSONObject.toGrant(offering: String, expiresAtMs: Long) =
+        Grant(offering, getString("gsToken"), getString("baseUri"), expiresAtMs)
 
     /**
      * The long play token a cloud session asks for when it is ReadyToConnect: Microsoft's login
@@ -249,7 +324,7 @@ class XboxAuth(context: Context) {
         data.getString("access_token").takeIf { it.isNotBlank() } ?: throw IllegalStateException("LPT: empty token")
     }
 
-    private fun gamertag(userToken: String): String? {
+    private fun profileGamertag(userToken: String): String? {
         val web = xsts(userToken, "http://xboxlive.com")
         val body = XboxHttp.checked(
             "PROFILE", PROFILE_URL,
@@ -265,6 +340,13 @@ class XboxAuth(context: Context) {
 
     companion object {
         private const val TAG = "Kiwi360-Xbox"
+
+        // Shared by every XboxAuth of the process: the section, the account screen and the stream.
+        private val lock = Mutex()
+        private var session: JSONObject? = null
+        // Kept tokens are given up this long before they expire, so none dies in the middle of a call.
+        private const val KEEP_MARGIN_MS = 5 * 60_000L
+        private const val GSSV_RELYING_PARTY = "http://gssv.xboxlive.com/"
 
         // Microsoft's own Xbox app (see the class comment).
         const val CLIENT_ID = "1f907974-e22b-4810-a9de-d9647380c97e"

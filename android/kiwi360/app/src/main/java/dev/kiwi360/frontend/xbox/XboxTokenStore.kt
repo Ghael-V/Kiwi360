@@ -18,13 +18,15 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * The Microsoft account's tokens, only on this device: a file encrypted with an AES-GCM key that
  * lives in the Android Keystore (never leaves it, never in backups; the app has allowBackup off).
- * Only the refresh token and the current access token are kept; the Xbox tokens are made again
- * from them when needed.
+ * Beside the account's tokens, [loadSession]/[saveSession] keep the Xbox tokens made from them (user
+ * token, XSTS, gssv bearers) until they expire, sealed the same way, so that a new start doesn't walk
+ * the whole chain again.
  */
 internal class XboxTokenStore(context: Context) {
     data class Tokens(val accessToken: String, val refreshToken: String, val expiresAtMs: Long)
 
     private val file = File(context.filesDir, "xbox/account.bin")
+    private val sessionFile = File(context.filesDir, "xbox/session.bin")
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -42,34 +44,55 @@ internal class XboxTokenStore(context: Context) {
 
     @Synchronized
     fun load(): Tokens? = runCatching {
-        if (!file.isFile) return null
-        val data = file.readBytes()
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(0, IV_BYTES)))
-        val json = JSONObject(String(cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES), Charsets.UTF_8))
+        val json = JSONObject(open(file) ?: return null)
         Tokens(json.getString("a"), json.getString("r"), json.getLong("e"))
     }.getOrNull()
 
     @Synchronized
     fun save(tokens: Tokens) {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val plain = JSONObject().put("a", tokens.accessToken).put("r", tokens.refreshToken)
-            .put("e", tokens.expiresAtMs).toString().toByteArray(Charsets.UTF_8)
-        val sealed = cipher.iv + cipher.doFinal(plain)
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(sealed)
-        if (!tmp.renameTo(file)) {
-            file.writeBytes(sealed)
-            tmp.delete()
-        }
+        seal(
+            file,
+            JSONObject().put("a", tokens.accessToken).put("r", tokens.refreshToken).put("e", tokens.expiresAtMs).toString(),
+        )
+    }
+
+    @Synchronized
+    fun loadSession(): JSONObject? = runCatching { open(sessionFile)?.let(::JSONObject) }.getOrNull()
+
+    @Synchronized
+    fun saveSession(session: JSONObject) = seal(sessionFile, session.toString())
+
+    @Synchronized
+    fun clearSession() {
+        sessionFile.delete()
     }
 
     /** Signs out: the tokens are gone from the device (the key stays for the next sign-in). */
     @Synchronized
     fun clear() {
         file.delete()
+        sessionFile.delete()
+    }
+
+    private fun open(target: File): String? {
+        if (!target.isFile) return null
+        val data = target.readBytes()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(0, IV_BYTES)))
+        return String(cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES), Charsets.UTF_8)
+    }
+
+    private fun seal(target: File, text: String) {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val sealed = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeBytes(sealed)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(sealed)
+            tmp.delete()
+        }
     }
 
     private companion object {

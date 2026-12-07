@@ -3,6 +3,8 @@
 
 package dev.kiwi360.frontend.xbox
 
+import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -19,6 +21,7 @@ class XboxHttpException(val stage: String, val status: Int, val code: String?, b
  */
 internal object XboxHttp {
     private const val MAX_BYTES = 4 * 1024 * 1024
+    private const val TAG = "Kiwi360-Xbox"
 
     fun form(vararg fields: Pair<String, String>): String =
         fields.joinToString("&") { (k, v) -> "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}" }
@@ -32,6 +35,7 @@ internal object XboxHttp {
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int = 20_000,
     ): Pair<Int, String> {
+        val started = SystemClock.elapsedRealtime()
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = timeoutMs
@@ -59,9 +63,14 @@ internal object XboxHttp {
                 }
                 out.toString(Charsets.UTF_8.name())
             }.orEmpty()
+            // Stage, status and time only: never the URL's query or the body.
+            Log.d(TAG, "HTTP $stage $status in ${SystemClock.elapsedRealtime() - started} ms")
+            // No disconnect(): with the body read and closed, the connection goes back to the pool
+            // and the next call to the same host skips the TLS handshake.
             return status to text
-        } finally {
+        } catch (e: Exception) {
             connection.disconnect()
+            throw e
         }
     }
 

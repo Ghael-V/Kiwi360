@@ -196,16 +196,11 @@ class XboxStreamActivity : ComponentActivity() {
             show(getString(R.string.xbox_starting, target.name))
             val auth = XboxAuth(this)
             val onState = { state: String -> runOnUiThread { show(stateText(target, state)) } }
-            val s: XboxRemotePlay.Session
-            val rp: XboxRemotePlay
-            when (target) {
-                is Target.Console -> {
-                    rp = XboxRemotePlay(auth.homeGrant()).also { client = it }
-                    s = rp.start(target.console, onState)
-                }
-                is Target.Cloud -> {
-                    rp = XboxRemotePlay(auth.cloudGrant()).also { client = it }
-                    s = rp.startCloud(target.title, onState) { auth.transferToken() }
+            val (rp, s) = auth.withGrant(cloud = target is Target.Cloud) { grant ->
+                val rp = XboxRemotePlay(grant).also { client = it }
+                rp to when (target) {
+                    is Target.Console -> rp.start(target.console, onState)
+                    is Target.Cloud -> rp.startCloud(target.title, onState) { auth.transferToken() }
                 }
             }
             session = s
