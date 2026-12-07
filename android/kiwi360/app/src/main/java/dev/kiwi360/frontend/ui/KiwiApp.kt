@@ -134,6 +134,8 @@ class AppState(val library: Library, val drivers: GpuDriverStore) {
     var xboxConsoles by mutableStateOf<List<XboxRemotePlay.Console>?>(null)
     /** The cloud games this account can play, as the Xbox section shows them. */
     var xboxCloud by mutableStateOf<List<CloudGame>?>(null)
+    /** The cloud catalog's playable titles, asked once per sign-in. */
+    var xboxCloudCatalog: List<XboxRemotePlay.CloudTitle>? = null
 
     fun updateFolders(value: Set<String>) {
         library.folders = value

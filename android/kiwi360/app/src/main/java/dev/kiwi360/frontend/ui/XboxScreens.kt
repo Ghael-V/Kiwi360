@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,8 +66,9 @@ private sealed interface XboxStage {
 }
 
 /**
- * Xbox (beta): sign in on Microsoft's page and list the user's consoles; a console opens its
- * Remote Play stream (XboxStreamActivity). Reached from the dashboard's Xbox section and from Settings.
+ * Xbox (beta): sign in on Microsoft's page and list the user's consoles and cloud games; a console
+ * opens its Remote Play stream, a game its cloud stream (XboxStreamActivity). Reached from the
+ * dashboard's Xbox section and from Settings.
  */
 @Composable
 internal fun XboxScreen(state: AppState) {
@@ -111,6 +113,11 @@ internal fun XboxScreen(state: AppState) {
         } catch (e: Exception) {
             XboxStage.Error(failText(e))
         }
+    }
+
+    // The cloud games, for the list under the consoles.
+    LaunchedEffect(stage is XboxStage.Ready) {
+        if (stage is XboxStage.Ready) loadCloudGames(state, auth)
     }
 
     val back = { state.screen = Screen.Dashboard }
@@ -212,8 +219,25 @@ internal fun XboxScreen(state: AppState) {
                     item {
                         XboxTile(stringResource(R.string.xbox_sign_out), Kiwi.Slate) {
                             auth.signOut()
+                            // Another account may sign in next, with other games.
+                            state.xboxCloud = null
+                            state.xboxCloudCatalog = null
                             stage = XboxStage.SignedOut
                         }
+                    }
+                    // The cloud games after the account, so signing out stays near the top.
+                    val cloud = state.xboxCloud
+                    item {
+                        Paragraph(
+                            when {
+                                cloud == null -> stringResource(R.string.xbox_cloud_loading)
+                                cloud.isEmpty() -> stringResource(R.string.xbox_cloud_none)
+                                else -> stringResource(R.string.xbox_cloud_games)
+                            },
+                        )
+                    }
+                    items(cloud.orEmpty(), key = { "xcloud:" + it.title.titleId }) { game ->
+                        CloudRow(game) { XboxStreamActivity.start(context, game.title.copy(name = game.name)) }
                     }
                 }
             }
@@ -249,22 +273,9 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
             }
         }
     }
-    // The cloud games: the catalog once, the recent ones again each time (a game just played moves up).
-    var catalog by remember { mutableStateOf<List<XboxRemotePlay.CloudTitle>?>(null) }
+    // The cloud games, listed again each time (a game just played moves up).
     LaunchedEffect(ready, state.resumeTick) {
-        if (!ready) return@LaunchedEffect
-        try {
-            val rp = XboxRemotePlay(auth.cloudGrant())
-            val playable = catalog ?: rp.titles().filter { it.entitled == true || it.freeToPlay }.also { catalog = it }
-            val recent = runCatching { rp.recentTitleIds() }.getOrDefault(emptyList())
-            state.xboxCloud = cloudShelf(playable, recent, state.xboxCloud.orEmpty())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // The consoles still work; the cloud just stays out of the section.
-            Log.w("Kiwi360-Xbox", "Cloud games: ${e.message ?: e.javaClass.simpleName}")
-            if (state.xboxCloud == null) state.xboxCloud = emptyList()
-        }
+        if (ready) loadCloudGames(state, auth)
     }
     val big = unit * 2 + TILE_GAP
     val consoles = state.xboxConsoles.takeIf { ready }
@@ -327,6 +338,26 @@ internal fun XboxPivot(state: AppState, unit: Dp) {
     InitialFocus(requester, consoles?.size to cloud.size)
 }
 
+/**
+ * Lists the cloud games this account can play into [AppState.xboxCloud]: the catalog once per sign-in,
+ * the recent ones on every call. On failure the list stays as it was (empty the first time): the
+ * consoles still work without it.
+ */
+internal suspend fun loadCloudGames(state: AppState, auth: XboxAuth) {
+    try {
+        val rp = XboxRemotePlay(auth.cloudGrant())
+        val playable = state.xboxCloudCatalog
+            ?: rp.titles().filter { it.entitled == true || it.freeToPlay }.also { state.xboxCloudCatalog = it }
+        val recent = runCatching { rp.recentTitleIds() }.getOrDefault(emptyList())
+        state.xboxCloud = cloudShelf(playable, recent, state.xboxCloud.orEmpty())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Kiwi360-Xbox", "Cloud games: ${e.message ?: e.javaClass.simpleName}")
+        if (state.xboxCloud == null) state.xboxCloud = emptyList()
+    }
+}
+
 /** A cloud game as the Xbox section shows it: the catalog's name and cover when it has them. */
 data class CloudGame(val title: XboxRemotePlay.CloudTitle, val name: String, val coverUrl: String?)
 
@@ -363,11 +394,7 @@ private fun CloudTile(
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val path by produceState<String?>(null, game.coverUrl) {
-        value = game.coverUrl?.let { XboxCatalog.cachedImage(context, it)?.path }
-    }
-    val cover = rememberImage(path, 400)
+    val cover = rememberCloudCover(game)
     MetroTile(
         size, size, tileColorForKey(game.title.titleId), onClick,
         focusRequester = focusRequester, onFocused = onFocused,
@@ -449,6 +476,30 @@ private fun XboxTile(text: String, color: Color, focusRequester: FocusRequester?
             modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp),
         )
     }
+}
+
+@Composable
+private fun CloudRow(game: CloudGame, onClick: () -> Unit) {
+    val cover = rememberCloudCover(game)
+    MetroTile(620.dp, 72.dp, tileColorForKey(game.title.titleId), onClick) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            if (cover != null) Image(cover, null, Modifier.size(72.dp), contentScale = ContentScale.Crop)
+            Text(
+                game.name, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+    }
+}
+
+/** The game's cover, from the cache or the store; null while it comes or if there is none. */
+@Composable
+private fun rememberCloudCover(game: CloudGame): ImageBitmap? {
+    val context = LocalContext.current
+    val path by produceState<String?>(null, game.coverUrl) {
+        value = game.coverUrl?.let { XboxCatalog.cachedImage(context, it)?.path }
+    }
+    return rememberImage(path, 400)
 }
 
 @Composable
