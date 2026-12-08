@@ -1,63 +1,116 @@
+# SPDX-FileCopyrightText: Copyright 2026 Kiwi360 Project
+# SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 name: Bug report
-description: Template for bug reports.
+description: A game or Kiwi360 itself doesn't work as it should.
 labels: bug
 body:
-  - id: disclaimer
+  - id: intro
     type: markdown
     attributes:
       value: |
-        **THIS IS NOT A SUPPORT FORUM!** For support, first read the wiki: https://github.com/xenia-canary/xenia-canary/wiki
-        If your question wasn't answered there or you need help, proceed to #help in the Discord server: https://discord.gg/Q9mxZf9
+        Thanks for taking the time to report this. English or Spanish are both fine.
 
-        Only file issues specific to Xenia Edge. If you're using Xenia Master, Canary, Netplay, etc. file the issue on those bug trackers.
+        The most useful thing you can attach is the **log package**: in Kiwi360 open **Settings → Share logs**
+        (or **Share logs** on the crash screen) and drag the `.zip` it makes into the Logs box below.
+        It holds the device, the GPU driver, the settings and the last sessions, crashes included.
 
-        DO NOT post issues with the macOS port, it's experimental and many games don't work. Once it reaches higher compatibility it will be better supported, for now it is best effort only.
-        
-        If the issue is for a specific game, ONLY file it here if it is a regression in a particular version of Xenia Edge. This means that
-        YOU need to verify it does not occur in some earlier Xenia Edge build or works correctly in Xenia Canary or another Xenia fork.
-        If none of these apply proceed to https://github.com/xenia-canary/game-compatibility#game-compatibility and file the game-specific
-        problem there (chances are someone else already has).
+        Please don't share game files, links to them or keys. Issues asking for them are closed.
 
-        If the issue is graphical in nature screenshots or videos help. Make sure your screenshots include the title bar of the app so that the
-        build and main config options are clearly identifiable.
-        
-  - id: validation
-    type: checkboxes
+  - id: version
+    type: input
     attributes:
-      label: Validation
+      label: Kiwi360 version
+      description: Settings → About Kiwi360.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+
+  - id: device
+    type: input
+    attributes:
+      label: Device
+      description: The model, and the chip if you know it.
+      placeholder: "POCO F7 Ultra (Snapdragon 8 Elite)"
+    validations:
+      required: true
+
+  - id: driver
+    type: dropdown
+    attributes:
+      label: GPU driver
+      description: Settings → GPU driver, or the game's own options if it has one.
       options:
-      - label: I've read the [FAQ](https://github.com/xenia-canary/xenia-canary/wiki/FAQ).
-        required: true
-      - label: The Xenia build used is from a Xenia Edge branch. (not Canary/master/netplay/pull requests, etc)
-        required: true
-      - label: The issue is on Windows or Linux, and NOT macOS which is currently unsupported.
-        required: true
-      - label: This issue isn't for tech support (help with Xenia).
-        required: true
-      - label: If this issue occurs in a specific game, I've identified an earlier build or Xenia fork where the issue does not occur.
-        required: true
-      - label: I've checked if this issue hasn't already been reported.
-        required: true
-      - label: 'My device meets the minimum requirements: https://github.com/xenia-canary/xenia-canary/wiki/Quickstart#system-requirements'
-        required: true
-      - label: '(If building) I have read the building doc: https://github.com/xenia-canary/xenia-canary/blob/master/docs/building.md'
+        - Lemon-Ade (included with Kiwi360)
+        - System driver
+        - Another custom driver (name it below)
+        - I don't know
+    validations:
+      required: true
+
+  - id: kind
+    type: dropdown
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - The game closes or Kiwi360 crashes
+        - The game freezes or stays on a black screen
+        - Wrong graphics
+        - Slow or stuttering
+        - Sound
+        - Controls
+        - Xbox streaming (cloud or Remote Play)
+        - Kiwi360's screens (library, settings, downloads...)
+        - Something else
+    validations:
+      required: true
+
+  - id: game
+    type: input
+    attributes:
+      label: Game
+      description: Name and region. Leave it empty if the problem isn't in a game.
+      placeholder: "Halo 3 (USA)"
+
   - id: problem
     type: textarea
     attributes:
-      label: Describe what's going wrong
+      label: What happens
+      description: What you see, and what you expected instead.
     validations:
       required: true
-  - id: what-should-happen
+
+  - id: steps
     type: textarea
     attributes:
-      label: Describe what should happen
+      label: How to get there
+      description: When it happens (at boot, in a menu, after a while...) and whether it happens every time.
+      placeholder: |
+        1. Start the game
+        2. Choose Campaign
+        3. It closes while the level loads, every time
+
+  - id: logs
+    type: textarea
+    attributes:
+      label: Logs
+      description: Drag the zip from Share logs here. Without it most crashes can't be looked into.
     validations:
       required: true
-  - id: callstack
+
+  - id: media
     type: textarea
     attributes:
-      label: If applicable, provide a callstack here, especially for crashes
-  - id: logfile
-    type: textarea
+      label: Screenshots or video
+      description: For graphics problems. Optional otherwise.
+
+  - id: checks
+    type: checkboxes
     attributes:
-      label: If applicable, upload a logfile and link it here
+      label: Before sending
+      options:
+        - label: I'm on the latest Kiwi360 version, or I said above why not.
+          required: true
+        - label: I searched the open issues and this one isn't there yet.
+          required: true
+        - label: I haven't shared game files, links to them or keys.
+          required: true
