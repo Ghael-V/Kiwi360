@@ -11,6 +11,9 @@
 #include "xenia/kernel/xam/content_manager.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
 
+#include <string>
+#include <unordered_set>
+
 #include "devices/host_path_entry.h"
 #include "xenia/base/literals.h"
 #include "xenia/base/logging.h"
@@ -199,8 +202,13 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
   if (!device) {
     // Supress logging the error for ShaderDumpxe:\CompareBackEnds as this is
     // not an actual problem nor something we care about.
-    if (path != "ShaderDumpxe:\\CompareBackEnds") {
-      XELOGE("ResolvePath({}) failed - device not found", path);
+    // Kiwi360: titles probe the same missing paths (module names, devkit
+    // drives) hundreds of times; log each one once. Under the global lock.
+    static std::unordered_set<std::string> logged_missing;
+    if (path != "ShaderDumpxe:\\CompareBackEnds" &&
+        logged_missing.size() < 256 &&
+        logged_missing.emplace(path).second) {
+      XELOGE("ResolvePath({}) failed - device not found (logged once)", path);
     }
     return nullptr;
   }
