@@ -1,5 +1,17 @@
 # Contributing Code
 
+## Kiwi360
+
+Kiwi360 is the Android build of this tree: the emulator core lives in `src/`,
+the Android app in `android/kiwi360/`.
+
+- **Bug reports** go through the issue form. Attach the package from
+  **Settings → Share logs** in the app: it holds the device, the GPU driver,
+  the settings and the last sessions, crashes included.
+- **Never share game files**, links to them or keys, in issues or pull
+  requests.
+- The rules below, inherited from Xenia, apply to Kiwi360 as they are.
+
 ## Information Sourcing
 
 All information in xenia has been derived from reverse engineering legally-owned
