@@ -22,6 +22,7 @@
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/ui/graphics_provider.h"
+#include "xenia/ui/kiwi_ui_bridge.h"
 #include "xenia/ui/window.h"
 #include "xenia/ui/windowed_app_context.h"
 
@@ -129,7 +130,8 @@ X_STATUS GraphicsSystem::Setup(cpu::Processor* processor,
       app_context_->CallInUIThreadSynchronous([this]() {
         presenter_ = provider_->CreatePresenter(
             [this](bool is_responsible, bool statically_from_ui_thread) {
-              OnHostGpuLossFromAnyThread(is_responsible);
+              OnHostGpuLossFromAnyThread(is_responsible,
+                                         "Lost while presenting");
             });
       });
     } else {
@@ -137,7 +139,7 @@ X_STATUS GraphicsSystem::Setup(cpu::Processor* processor,
       // image.
       presenter_ = provider_->CreatePresenter(
           [this](bool is_responsible, bool statically_from_ui_thread) {
-            OnHostGpuLossFromAnyThread(is_responsible);
+            OnHostGpuLossFromAnyThread(is_responsible, "Lost while presenting");
           });
     }
     if (presenter_) {
@@ -302,8 +304,8 @@ void GraphicsSystem::StopFrameLimiter() {
   }
 }
 
-void GraphicsSystem::OnHostGpuLossFromAnyThread(
-    [[maybe_unused]] bool is_responsible) {
+void GraphicsSystem::OnHostGpuLossFromAnyThread(bool is_responsible,
+                                                std::string_view reason) {
   // TODO(Triang3l): Somehow gain exclusive ownership of the Provider (may be
   // used by the command processor, the presenter, and possibly anything else,
   // it's considered free-threaded, except for lifetime management which will be
@@ -320,7 +322,28 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread(
 
   config::SaveConfig();
 
-  xe::FatalError("Graphics device lost (probably due to an internal error)");
+  constexpr std::string_view kMessage =
+      "Graphics device lost (probably due to an internal error)";
+  std::string details = fmt::format(
+      "Backend: {}\nCause: {}", name(),
+      is_responsible ? "caused by the emulator" : "caused externally");
+  if (!reason.empty()) {
+    details += fmt::format("\nReason: {}", reason);
+  }
+  XELOGE("{} - {}", kMessage, details);
+  FlushLog();
+
+  // Kiwi360: the frontend draws its crash report outside the lost device, so
+  // the player sees why the game stopped instead of the app vanishing. The
+  // command processor stops submitting once its device is marked lost.
+  if (xe::ui::kiwi_ui::ShowCrash(
+          "gpu", fmt::format("The graphics device stopped responding. This "
+                             "is likely a GPU driver crash.\n\n{}",
+                             details))) {
+    return;
+  }
+
+  xe::FatalError(kMessage);
 }
 
 uint32_t GraphicsSystem::ReadRegisterThunk(void* ppc_context,

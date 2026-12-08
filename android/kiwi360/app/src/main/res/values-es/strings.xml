@@ -106,6 +106,7 @@
     <string name="overlay_achievement_unlocked">Logro desbloqueado</string>
     <string name="crash_title">El juego se ha detenido</string>
     <string name="crash_body">El juego emulado ha sufrido un error del que Kiwi360 no puede recuperarse.</string>
+    <string name="crash_body_gpu">El driver gráfico ha dejado de responder y el juego no puede seguir. Probar otro driver de GPU puede ayudar.</string>
     <string name="crash_saved">Informe guardado en %1$s</string>
     <string name="crash_back">Volver a la biblioteca</string>
     <string name="crash_scroll">Desplazar el informe</string>

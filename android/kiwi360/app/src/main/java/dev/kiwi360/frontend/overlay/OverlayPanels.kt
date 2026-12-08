@@ -549,7 +549,7 @@ private fun CrashScreen(overlay: KiwiOverlay, crash: KiwiOverlay.Crash) {
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 56.dp, vertical = 28.dp)) {
             Text(stringResource(R.string.crash_title), color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light)
-            Text(stringResource(R.string.crash_body), color = Color.White.copy(alpha = 0.75f), fontSize = 16.sp)
+            Text(stringResource(if (crash.gpu) R.string.crash_body_gpu else R.string.crash_body), color = Color.White.copy(alpha = 0.75f), fontSize = 16.sp)
             if (crash.reportPath != null) {
                 Text(stringResource(R.string.crash_saved, crash.reportPath), color = Kiwi.GreenPale, fontSize = 13.sp)
             }

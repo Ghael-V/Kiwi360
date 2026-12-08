@@ -6037,7 +6037,8 @@ void VulkanCommandProcessor::CheckSubmissionCompletionAndDeviceLoss(
         submission_open_);
     LogRecentSubmissions("submission-check");
     device_lost_ = true;
-    graphics_system_->OnHostGpuLossFromAnyThread(true);
+    graphics_system_->OnHostGpuLossFromAnyThread(
+        true, "VK_ERROR_DEVICE_LOST while awaiting a submission");
     return;
   }
 
@@ -6407,7 +6408,9 @@ void VulkanCommandProcessor::KiwiSubmitWorkerMain() {
       XELOGE("Kiwi360 async submit: submission {} failed: {}",
              job.submission_index, int(result));
       vulkan_device->SetLost();
-      graphics_system_->OnHostGpuLossFromAnyThread(true);
+      graphics_system_->OnHostGpuLossFromAnyThread(
+          true, fmt::format("Vulkan error {} while submitting (async)",
+                            int(result)));
     }
     job.commands->Reset();
 
@@ -6754,7 +6757,9 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       LogRecentSubmissions("submit-failure");
       if (vulkan_device->IsLost() && !device_lost_) {
         device_lost_ = true;
-        graphics_system_->OnHostGpuLossFromAnyThread(true);
+        graphics_system_->OnHostGpuLossFromAnyThread(
+            true, fmt::format("Vulkan error {} while submitting",
+                              int(submit_result)));
       }
       return false;
     }

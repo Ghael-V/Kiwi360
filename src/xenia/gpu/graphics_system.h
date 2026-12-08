@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "xenia/base/delegate.h"
@@ -80,8 +81,9 @@ class GraphicsSystem {
   void StopFrameLimiter();
 
   // May be called from any thread any number of times, even during recovery
-  // from a device loss.
-  void OnHostGpuLossFromAnyThread(bool is_responsible);
+  // from a device loss. The reason, if known, goes into the crash report.
+  void OnHostGpuLossFromAnyThread(bool is_responsible,
+                                  std::string_view reason = {});
 
   RegisterFile* register_file() { return register_file_; }
   CommandProcessor* command_processor() const {
