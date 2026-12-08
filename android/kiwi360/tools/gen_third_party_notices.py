@@ -126,6 +126,14 @@ COMPONENTS = [
      lambda: tp("llvm", "LICENSE.txt")),
     ("Mbed TLS", "Cryptography", "Apache-2.0",
      lambda: tp("mbedtls", "LICENSE")),
+    ("libjuice", "Live play over the internet (ICE connections)", "MPL-2.0",
+     lambda: "Used unmodified. Its source code is available at "
+     "https://github.com/paullouisageneau/libjuice (v1.7.6)." + "\n\n"
+     + tp("libjuice", "LICENSE")),
+    ("miniupnpc", "Live play over the internet (UPnP port mappings)",
+     "BSD-3-Clause", lambda: tp("miniupnp", "LICENSE")),
+    ("libsecp256k1", "Live play over the internet (Nostr signatures)", "MIT",
+     lambda: tp("secp256k1", "COPYING")),
     ("{fmt}", "Formatting", "MIT", lambda: tp("fmt", "LICENSE")),
     ("toml++", "Configuration files", "MIT",
      lambda: tp("tomlplusplus", "LICENSE")),

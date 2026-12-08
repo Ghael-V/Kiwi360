@@ -31,6 +31,9 @@ or in a `REUSE.toml` ([root](REUSE.toml), [app](android/kiwi360/REUSE.toml)).
 | xbyak_aarch64 | Apache-2.0 | ARM64 code generation |
 | LLVM (support headers) | Apache-2.0 WITH LLVM-exception | Utilities |
 | Mbed TLS | Apache-2.0 | Cryptography |
+| libjuice | MPL-2.0 (used unmodified; source at [github.com/paullouisageneau/libjuice](https://github.com/paullouisageneau/libjuice)) | Live play over the internet: ICE connections |
+| miniupnpc | BSD-3-Clause | Live play over the internet: UPnP port mappings |
+| libsecp256k1 | MIT | Live play over the internet: Nostr signatures |
 | {fmt} | MIT | Formatting |
 | toml++ | MIT | Configuration files |
 | cxxopts | MIT | Command line options |
