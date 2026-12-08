@@ -680,6 +680,7 @@ void EmulatorApp::EmulatorThread() {
 
   emulator_->MountStandardDrives();
 
+#if !XE_PLATFORM_ANDROID  // discord-rpc has no Android backend.
   if (cvars::discord && !xe::IsUnattended()) {
     discord::DiscordPresence::Initialize(
         [this](const kernel::xam::JoinTicket& ticket) {
@@ -691,6 +692,7 @@ void EmulatorApp::EmulatorThread() {
           discord::DiscordPresence::SetParty(party);
         });
   }
+#endif  // !XE_PLATFORM_ANDROID
 
   emulator_->on_launch.AddListener([&](auto title_id, const auto& game_title) {
 #if !XE_PLATFORM_ANDROID

@@ -25,6 +25,7 @@
 #include "xenia/base/profiling.h"
 #include "xenia/base/threading.h"
 #include "xenia/gpu/graphics_system.h"
+#include "xenia/net/session_counts.h"
 #include "xenia/ui/immediate_drawer.h"
 #include "xenia/ui/window.h"
 
@@ -218,7 +219,7 @@ EmulatorWindow::~EmulatorWindow() {
   // this window and Thread::reset() does not join.
   gamepad_poll_running_ = false;
   if (gamepad_poll_thread_) {
-    xe::threading::Wait(gamepad_poll_thread_.get(), false);
+    xe::threading::Wait(gamepad_poll_thread_.get());
     gamepad_poll_thread_.reset();
   }
 

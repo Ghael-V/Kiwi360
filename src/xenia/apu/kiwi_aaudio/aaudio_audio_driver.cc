@@ -90,15 +90,13 @@ bool AAudioDriver::OpenStream() {
       AAudioStream_getBufferCapacityInFrames(stream),
       int(AAudioStream_getPerformanceMode(stream)),
       int(AAudioStream_getSharingMode(stream)));
-  if (!paused_) {
-    result = AAudioStream_requestStart(stream);
-    if (result != AAUDIO_OK) {
-      XELOGE("AAudio: requestStart failed: {}",
-             AAudio_convertResultToText(result));
-      AAudioStream_close(stream);
-      stream_ = nullptr;
-      return false;
-    }
+  result = AAudioStream_requestStart(stream);
+  if (result != AAUDIO_OK) {
+    XELOGE("AAudio: requestStart failed: {}",
+           AAudio_convertResultToText(result));
+    AAudioStream_close(stream);
+    stream_ = nullptr;
+    return false;
   }
   return true;
 }
@@ -155,22 +153,6 @@ void AAudioDriver::SubmitFrame(float* frame) {
   }
   std::lock_guard<std::mutex> lock(frames_mutex_);
   queued_.push_back(std::move(converted));
-}
-
-void AAudioDriver::Pause() {
-  std::lock_guard<std::mutex> lock(stream_mutex_);
-  paused_ = true;
-  if (stream_) {
-    AAudioStream_requestPause(stream_);
-  }
-}
-
-void AAudioDriver::Resume() {
-  std::lock_guard<std::mutex> lock(stream_mutex_);
-  paused_ = false;
-  if (stream_) {
-    AAudioStream_requestStart(stream_);
-  }
 }
 
 aaudio_data_callback_result_t AAudioDriver::DataCallback(AAudioStream* stream,

@@ -37,8 +37,6 @@ class AAudioDriver : public AudioDriver {
   bool Initialize() override;
   void Shutdown() override;
   void SubmitFrame(float* frame) override;
-  void Pause() override;
-  void Resume() override;
   void SetVolume(float volume) override { volume_ = volume; }
 
  private:
@@ -66,7 +64,6 @@ class AAudioDriver : public AudioDriver {
   // Guards the stream pointer against the restart thread.
   std::mutex stream_mutex_;
   AAudioStream* stream_ = nullptr;
-  bool paused_ = false;
   std::atomic<bool> shutting_down_ = false;
   std::atomic<bool> restarting_ = false;
 
