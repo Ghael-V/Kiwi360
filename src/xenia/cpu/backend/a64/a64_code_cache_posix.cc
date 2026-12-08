@@ -9,6 +9,7 @@
 
 #include "xenia/cpu/backend/a64/a64_code_cache.h"
 
+#include <atomic>
 #include <cstring>
 #include <vector>
 
@@ -23,6 +24,14 @@
 // per FDE, so on XE_PLATFORM_MAC we walk the buffer ourselves.
 extern "C" void __register_frame(void*);
 extern "C" void __deregister_frame(void*);
+#if XE_PLATFORM_ANDROID
+struct dwarf_eh_bases {
+  void* tbase;
+  void* dbase;
+  void* func;
+};
+extern "C" const void* _Unwind_Find_FDE(const void* pc, dwarf_eh_bases* bases);
+#endif
 
 namespace xe {
 namespace cpu {
@@ -167,8 +176,11 @@ void PosixA64CodeCache::PlaceCode(uint32_t guest_address, void* machine_code,
   uint8_t* unwind_execute_address = unwind_reservation.entry_address -
                                     generated_code_write_base_ +
                                     generated_code_execute_base_;
-#if XE_PLATFORM_MAC
-  // Walk [CIE | FDE | terminator] and register each FDE individually.
+#if XE_PLATFORM_MAC || XE_PLATFORM_ANDROID
+  // Walk [CIE | FDE | terminator] and register each FDE individually. The
+  // Android NDK also unwinds with LLVM libunwind, which rejects a CIE passed
+  // to __register_frame without a word - guest fiber reentry (a C++ exception
+  // thrown through JIT frames) then terminated the process.
   const uint8_t* p = unwind_reservation.entry_address;
   uint8_t* p_execute = unwind_execute_address;
   while (true) {
@@ -184,6 +196,18 @@ void PosixA64CodeCache::PlaceCode(uint32_t guest_address, void* machine_code,
     p += 4 + length;
     p_execute += 4 + length;
   }
+#if XE_PLATFORM_ANDROID
+  // Kiwi360: check once that the unwinder really finds JIT code.
+  static std::atomic<bool> unwind_checked{false};
+  if (!unwind_checked.exchange(true, std::memory_order_relaxed)) {
+    dwarf_eh_bases bases;
+    bool found = _Unwind_Find_FDE(
+                     static_cast<uint8_t*>(code_execute_address) + 4,
+                     &bases) != nullptr;
+    XELOGI("Kiwi360: JIT unwind info {} by the unwinder",
+           found ? "found" : "NOT found");
+  }
+#endif
 #else
   __register_frame(unwind_execute_address);
   registered_frames_.push_back(unwind_execute_address);
