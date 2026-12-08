@@ -127,15 +127,6 @@
    "description": "Surface pitch in pixels at or below render targets skip being upscaled by draw_resolution_scale_x/y. 0 disables it. Small offscreen surfaces like bloom or depth of field buffers often break when upscaled and keeping them native avoids that. The pitch is compared after alignment to 80 pixel EDRAM tiles, so prefer conservative values, only as high as the broken effects need. Host render targets only."
   },
   {
-   "key": "gpu_3d_to_2d_texture",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "true",
-   "description": "Handle shaders that sample 3D textures as 2D by creating a 2D texture from slice 0 of the guest memory."
-  },
-  {
    "key": "memexport_await_pixel_exports",
    "tier": "allow",
    "source": "hidden",
@@ -205,7 +196,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "true",
-   "description": "Manually interpolate pixel shader inputs with barycentric coordinates to exactly match the guest and avoid hardware interpolation precision differences. Fixes noise artifacts in games like Perfect Dark and Tenchu Z that do exact equality comparisons on interpolated values. Requires fragment shader barycentric support (VK_KHR_fragment_shader_barycentric on Vulkan, SV_Barycentrics on Direct3D 12)."
+   "description": "NVIDIA GPUs only. Avoid hardware interpolation precision differences in pixel shader inputs. Fixes noise artifacts in games like Perfect Dark and Tenchu Z that do exact equality comparisons on interpolated values. Interpolates manually with fragment shader barycentrics (VK_KHR_fragment_shader_barycentric on Vulkan, SV_Barycentrics on Direct3D 12) where supported, otherwise a geometry shader makes values that are..."
   },
   {
    "key": "readback_resolve",
@@ -222,8 +213,8 @@
    "source": "hidden",
    "cvar_type": "bool",
    "type": "bool",
-   "default": "false",
-   "description": "When resolution scaling is active, sample from the center of each scaled pixel block during readback resolve instead of the top-left corner. May improve image quality in some cases but can break games that rely on reading back specific pixel values (e.g., for gamma detection)."
+   "default": "true",
+   "description": "When resolution scaling is active, read back the first sample past the center of each scaled pixel block instead of the top-left one. It is the closest to the 1x pixel center that guest code rounding pixel positions down still places in that pixel."
   },
   {
    "key": "resolve_resolution_scale_fill_half_pixel_offset",
@@ -241,7 +232,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "false",
-   "description": "Snap normalized point sampled 2D texture coordinates to texel centers, and pick the guest texel when the resolution is scaled. Fixes texture seams in titles that use virtual textures, e.g. idTech 5, but may cause rendering issues in other titles."
+   "description": "Snap normalized point sampled 2D texture coordinates to texel centers and pick the texel the guest pixel center samples when the resolution is scaled. Fixes exploding characters in Dragon's Dogma at 3x and 4x resolution scaling but may cause rendering issues in other titles."
   },
   {
    "key": "use_fuzzy_alpha_epsilon",
@@ -260,24 +251,6 @@
    "type": "bool",
    "default": "true",
    "description": "Decode (HDR float to LDR unorm) instead of bit-reinterpreting when a 7e3 (2_10_10_10_FLOAT) EDRAM tile is reused in place as 8_8_8_8 and the reusing draw blends over it, so the background is not colored garbage (e.g. Deadly Premonition foliage). On by default. Set to false to force bit-exact reinterpretation if a title regresses."
-  },
-  {
-   "key": "window_offset_in_edram",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "true",
-   "description": "Renders every tile of a predicated tiling frame at the same position as the depth prepass by applying the window offset in EDRAM rather than the viewport. Fixes depth artifacts in the bottom tile of the screen. Disable this if tiles start shifting or banding. Works on every render target path. ROV and FSI apply it to every tile since their pixel shaders directly address EDRAM and can offset sideways or past the..."
-  },
-  {
-   "key": "xenos_sample_positions",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "false",
-   "description": "Rasterize 2x and 4x MSAA render targets at the Xenos sample positions, like real hardware, if the GPU and driver support it. Only applies to RTV/FBO - ROV/FSI render targets always use Xenos positions since they safely map coverage and calculate depth in-shader."
   },
   {
    "key": "anisotropic_override",
@@ -397,7 +370,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "true",
-   "description": "Clamp pixel shader colors written to 7e3 (k_2_10_10_10_FLOAT) render targets to [0, 31.875] (NaN to 0) like the Xenos does on export: the host keeps them as 16-bit float, where infinity and NaN would survive and spread through later passes (blocks of garbage colors, different on every driver)."
+   "description": "Convert pixel shader colors written to 7e3 (k_2_10_10_10_FLOAT) render targets to 7e3 before blending, like the Xenos: RGB clamped to [0, 31.875] (NaN to 0) and alpha rounded to 2 bits. The host keeps them as 16-bit float, where infinity and NaN would survive and spread through later passes (blocks of garbage colors, different on every driver)."
   },
   {
    "key": "kiwi_coalesce_memexport_barriers",
@@ -614,24 +587,6 @@
    "type": "bool",
    "default": "false",
    "description": "ARM64: busy-wait PreciseSleep's sub-millisecond tail on the generic-timer event stream (WFE) for exact deadlines. Off by default: the spin holds threads on-CPU (~18% in profiling) for frame-pacing precision that plain nanosleep matches in practice."
-  },
-  {
-   "key": "ignore_thread_priorities",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "false",
-   "description": "Ignores game-specified thread priorities."
-  },
-  {
-   "key": "ignore_thread_affinities",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "true",
-   "description": "Ignores game-specified thread affinities."
   },
   {
    "key": "use_dedicated_xma_thread",
@@ -888,15 +843,6 @@
    "type": "bool",
    "default": "true",
    "description": "Records entries for guest/host stack mappings at function starts and checks for reentry at return sites. Has slight performance impact, but fixes crashes in games that use setjmp/longjmp."
-  },
-  {
-   "key": "guest_scheduler",
-   "tier": "risky",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "true",
-   "description": "Run guest threads as cooperative fibers driven by an in-kernel scheduler instead of mapping each to its own host OS thread. Requires a restart to take effect."
   },
   {
    "key": "guest_scheduler_quantum_us",

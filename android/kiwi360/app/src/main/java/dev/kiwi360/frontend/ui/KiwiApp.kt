@@ -960,12 +960,14 @@ internal fun optionTitle(option: GameOption): Int = when (option) {
     GameOption.RTZ -> R.string.opt_rtz
     GameOption.LICENSE -> R.string.opt_license
     GameOption.LANGUAGE -> R.string.opt_language
+    GameOption.ONLINE -> R.string.opt_online
 }
 
 @StringRes
 internal fun optionDetail(option: GameOption): Int? = when (option) {
     GameOption.RTZ -> R.string.opt_rtz_detail
     GameOption.LANGUAGE -> R.string.opt_language_detail
+    GameOption.ONLINE -> R.string.opt_online_detail
     else -> null
 }
 
@@ -974,7 +976,9 @@ internal fun optionDetail(option: GameOption): Int? = when (option) {
 internal fun optionLabel(option: GameOption, value: String, global: Boolean = false): String = when {
     value.isEmpty() && global && option == GameOption.LANGUAGE ->
         stringResource(R.string.opt_language_auto, ConsoleLanguage.name(ConsoleLanguage.fromDevice()))
+    value.isEmpty() && global && option == GameOption.ONLINE -> stringResource(R.string.opt_online_internet)
     value.isEmpty() -> stringResource(R.string.opt_default)
+    option == GameOption.ONLINE -> stringResource(R.string.opt_online_lan)
     option == GameOption.LANGUAGE -> ConsoleLanguage.name(value.toIntOrNull() ?: 0)
     option == GameOption.RESOLUTION -> "${value}x"
     option == GameOption.HUD -> stringResource(

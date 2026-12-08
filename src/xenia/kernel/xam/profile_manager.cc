@@ -177,25 +177,33 @@ ProfileManager::ProfileManager(KernelState* kernel_state,
   }
 
   // Kiwi360: the frontend's gamertag setting names the profile in slot 0,
-  // however it got signed in.
-  if (!cvars::kiwi_profile_gamertag.empty() &&
-      IsGamertagValid(cvars::kiwi_profile_gamertag)) {
-    uint64_t xuid = 0;
-    if (const UserProfile* profile = GetProfile(uint8_t(0))) {
-      xuid = profile->xuid();
-    }
-    const X_XAMACCOUNTINFO* account = xuid ? GetAccount(xuid) : nullptr;
-    if (account &&
+  // however it got signed in. The profile is also made Live-enabled, as Live
+  // sessions need, since the frontend has no profile editor to turn it on and
+  // profiles made before Live play existed are not.
+  uint64_t xuid = 0;
+  if (const UserProfile* profile = GetProfile(uint8_t(0))) {
+    xuid = profile->xuid();
+  }
+  if (const X_XAMACCOUNTINFO* account = xuid ? GetAccount(xuid) : nullptr) {
+    X_XAMACCOUNTINFO updated = *account;
+    bool renamed = false;
+    if (!cvars::kiwi_profile_gamertag.empty() &&
+        IsGamertagValid(cvars::kiwi_profile_gamertag) &&
         account->GetGamertagString() != cvars::kiwi_profile_gamertag) {
-      X_XAMACCOUNTINFO renamed = *account;
-      std::memset(renamed.gamertag, 0, sizeof(renamed.gamertag));
+      std::memset(updated.gamertag, 0, sizeof(updated.gamertag));
       string_util::copy_and_swap_truncating(
-          renamed.gamertag, xe::to_utf16(cvars::kiwi_profile_gamertag),
-          xe::countof(renamed.gamertag));
-      if (UpdateAccount(xuid, &renamed)) {
-        XELOGI("Kiwi360: profile {:016X} renamed to {}", xuid,
-               cvars::kiwi_profile_gamertag);
-      }
+          updated.gamertag, xe::to_utf16(cvars::kiwi_profile_gamertag),
+          xe::countof(updated.gamertag));
+      renamed = true;
+    }
+    const bool made_live = !account->IsLiveEnabled();
+    if (made_live) {
+      updated.ToggleLiveFlag(true);
+    }
+    if ((renamed || made_live) && UpdateAccount(xuid, &updated)) {
+      XELOGI("Kiwi360: profile {:016X}{}{}", xuid,
+             renamed ? " renamed to " + cvars::kiwi_profile_gamertag : "",
+             made_live ? " made Live-enabled" : "");
     }
   }
 }

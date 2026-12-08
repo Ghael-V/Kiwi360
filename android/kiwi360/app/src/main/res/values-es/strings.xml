@@ -71,6 +71,10 @@
     <string name="opt_off">Desactivado</string>
     <string name="opt_reset">Restablecer</string>
     <string name="opt_language">Idioma de la consola</string>
+    <string name="opt_online">Juego en Live</string>
+    <string name="opt_online_detail">Por internet, las partidas se anuncian en relays públicos de Nostr y el router abre puertos (UPnP)</string>
+    <string name="opt_online_internet">Internet</string>
+    <string name="opt_online_lan">Red local</string>
     <string name="opt_language_detail">Los juegos que lo incluyen arrancan en él; los demás, en el suyo por defecto</string>
     <string name="opt_language_auto">Automático · %1$s</string>
     <string name="global_options">Ajustes de juego</string>

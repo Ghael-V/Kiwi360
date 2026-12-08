@@ -68,6 +68,9 @@ class GameLauncher(private val library: Library, private val drivers: GpuDriverS
         if (option(GameOption.LICENSE) == "on") {
             intent.putExtra("cvar.license_mask", 1)
         }
+        if (option(GameOption.ONLINE) == "lan") {
+            intent.putExtra("cvar.network_live_local_only", true)
+        }
         // What the in-game menu changed for this game last time, over the options above.
         intent.putExtra("kiwi.game_key", game.key)
         GameLiveSettings.forGame(activity, game.key).applyTo(intent)

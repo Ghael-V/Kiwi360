@@ -31,6 +31,8 @@ enum class GameOption(val key: String, val values: List<String>) {
     RTZ("rtz", listOf("", "on", "off")),
     LICENSE("license", listOf("", "on")),
     LANGUAGE("language", listOf("") + ConsoleLanguage.LANGUAGES.map { it.first.toString() }),
+    /** Live sessions: "" over the internet as well, "lan" on the local network only. */
+    ONLINE("online", listOf("", "lan")),
     ;
 
     /** The global value always has one HUD mode: it is what a game without its own shows. */

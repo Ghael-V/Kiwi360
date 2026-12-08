@@ -71,6 +71,10 @@
     <string name="opt_off">Off</string>
     <string name="opt_reset">Restore defaults</string>
     <string name="opt_language">Console language</string>
+    <string name="opt_online">Live play</string>
+    <string name="opt_online_detail">Over the internet, sessions are listed on public Nostr relays and the router opens ports (UPnP)</string>
+    <string name="opt_online_internet">Internet</string>
+    <string name="opt_online_lan">Local network</string>
     <string name="opt_language_detail">Games that include it start in it; others in their own default</string>
     <string name="opt_language_auto">Automatic · %1$s</string>
     <string name="global_options">Game settings</string>
