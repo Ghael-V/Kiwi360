@@ -186,11 +186,16 @@ internal fun ChoiceRow(
     color: Color = Kiwi.Slate,
     width: Dp = 520.dp,
 ) {
-    MetroTile(width, if (detail != null) 58.dp else 48.dp, color, onClick, focusRequester = focusRequester) {
-        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp)) {
-            Text(text, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Long labels (a game's own button text, a translation) wrap to a second
+    // line and the tile grows, rather than being cut.
+    MetroTile(
+        width, if (detail != null) 58.dp else 48.dp, color, onClick,
+        focusRequester = focusRequester, growToFit = true,
+    ) {
+        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text(text, color = Color.White, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (detail != null) {
-                Text(detail, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

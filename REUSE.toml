@@ -13,7 +13,7 @@ version = 1
 [[annotations]]
 # Xenia, Xenia Canary and Xenia Edge.
 path = [
-    "src/**", "tools/**", "assets/**", "docs/**", "cmake/**", ".github/**",
+    "src/**", "tools/**", "assets/**", "docs/**", "cmake/**", ".github/**", "web/**",
     "android/android_studio_project/**", "third_party/CMakeLists.txt",
     "third_party/.clang-format", "third_party/boost_context/CMakeLists.txt",
     "third_party/mbedtls-xenia/**", "third_party/mspack/logging.cc",

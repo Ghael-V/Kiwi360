@@ -39,6 +39,7 @@ import dev.kiwi360.frontend.drivers.DriverRelease
 import dev.kiwi360.frontend.drivers.GpuDriver
 import dev.kiwi360.frontend.drivers.userText
 import jp.xenia.emulator.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -220,7 +221,10 @@ internal fun DriverReleasesScreen(state: AppState, repoIndex: Int) {
         if (busy) return
         busy = true
         scope.launch {
-            val file = File(context.cacheDir, "driver-download.zip")
+            // Leaving the screen cancels this, but the blocking download only
+            // notices once it returns; a download started after coming back
+            // must not share (and lose) the same file.
+            val file = withContext(Dispatchers.IO) { File.createTempFile("driver-", ".zip", context.cacheDir) }
             status = try {
                 withContext(Dispatchers.IO) {
                     DriverDownloader.download(asset, file) { done, total ->
@@ -236,6 +240,8 @@ internal fun DriverReleasesScreen(state: AppState, repoIndex: Int) {
                 val driver: GpuDriver = withContext(Dispatchers.IO) { file.inputStream().use { state.drivers.install(it) } }
                 state.driverRevision++
                 installedText.format(driverLabel(driver.name, driver.version))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failedText.format(e.userText(context))
             } finally {

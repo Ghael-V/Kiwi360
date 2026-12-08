@@ -33,9 +33,20 @@
         android:extractNativeLibs="true"
         android:usesCleartextTraffic="${cleartextAllowed}"
         android:localeConfig="@xml/locales_config"
+        android:isGame="true"
+        android:appCategory="game"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
         <profileable android:shell="true" />
+
+        <!-- Game launchers and boosters (Samsung, Xiaomi, ASUS, OnePlus) list
+             Kiwi360 as a game. The game mode config opts into the performance
+             mode and keeps the system from downscaling or capping the output. -->
+        <meta-data android:name="com.samsung.android.gamehub" android:value="true" />
+        <meta-data android:name="com.xiaomi.gamecenter.sdk.service.enabled" android:value="true" />
+        <meta-data android:name="com.asus.gamecenter.gamebooster" android:value="true" />
+        <meta-data android:name="com.oneplus.gamespace.gamebooster" android:value="true" />
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
 
         <!-- The game library; games run in EmulatorActivity in the ":emu" process.
              singleTop, not singleTask: as the task's root, a singleTask activity
@@ -49,8 +60,10 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
             android:launchMode="singleTop">
             <intent-filter>
+                <action android:name="com.miui.gamecenter.GAME_BOOSTER_LAUNCH" />
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.GAME" />
             </intent-filter>
             <!-- Other apps open a game's options ("path" extra). -->
             <intent-filter>

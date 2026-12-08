@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -231,13 +233,15 @@ fun MetroTile(
     focusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
     onOptions: (() -> Unit)? = null,
+    /** Height is the minimum: the tile grows when its content needs more. */
+    growToFit: Boolean = false,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "tile")
     Box(
         modifier
-            .size(width, height)
+            .then(if (growToFit) Modifier.width(width).heightIn(min = height) else Modifier.size(width, height))
             .zIndex(if (focused) 1f else 0f)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
