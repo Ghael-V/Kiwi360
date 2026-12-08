@@ -19,7 +19,10 @@
 
 #if defined(__ANDROID__)
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/system_properties.h>
+#include <unistd.h>
+#include <thread>
 #endif
 
 #include "xenia/base/cvar.h"
@@ -114,6 +117,60 @@ struct KiwiKnobs {
   uint32_t dump_mem_len = 0;
   uint32_t frame_draw_index = 0;
 };
+
+#if defined(__ANDROID__)
+// Kiwi360: the process's memory mappings, logged every minute from a thread of
+// its own. Page watches split guest RAM into many mappings (three views each),
+// and at vm.max_map_count every further mmap fails - in the GPU driver's
+// malloc, the linker's TLS - which closes the app with no emulator error.
+inline uint32_t KiwiCountLines(const char* path) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return 0;
+  }
+  char buffer[16384];
+  uint32_t lines = 0;
+  ssize_t length;
+  while ((length = read(fd, buffer, sizeof(buffer))) > 0) {
+    lines += uint32_t(std::count(buffer, buffer + length, '\n'));
+  }
+  close(fd);
+  return lines;
+}
+inline void KiwiStartMappingWatch() {
+  static std::atomic<bool> started{false};
+  if (started.exchange(true, std::memory_order_relaxed)) {
+    return;
+  }
+  std::thread([]() {
+    uint32_t limit = 65530;
+    int fd = open("/proc/sys/vm/max_map_count", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      char text[16] = {};
+      if (read(fd, text, sizeof(text) - 1) > 0) {
+        uint32_t value = uint32_t(std::strtoul(text, nullptr, 10));
+        if (value) {
+          limit = value;
+        }
+      }
+      close(fd);
+    }
+    bool warned = false;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(60));
+      uint32_t mappings = KiwiCountLines("/proc/self/maps");
+      XELOGI("Kiwi360 memory maps: {} of {}", mappings, limit);
+      if (!warned && mappings > limit / 10 * 8) {
+        warned = true;
+        XELOGW(
+            "Kiwi360 memory maps: {} of the {} the system allows - new "
+            "mappings fail at the limit and close the app",
+            mappings, limit);
+      }
+    }
+  }).detach();
+}
+#endif
 
 inline KiwiKnobs& Knobs() {
   static KiwiKnobs knobs;
@@ -543,6 +600,9 @@ inline void KiwiNoteGuestSwap() {
   const double window_ms =
       std::chrono::duration<double, std::milli>(now - window_start).count();
   if (window_ms >= 1000.0) {
+#if defined(__ANDROID__)
+    KiwiStartMappingWatch();
+#endif
     KiwiHud().worst_frame_ns.store(uint64_t(worst_ms * 1e6),
                                    std::memory_order_relaxed);
     KiwiFrameCounters& counters = KiwiCounters();
