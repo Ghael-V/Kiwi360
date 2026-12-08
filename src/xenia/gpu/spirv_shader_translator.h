@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "xenia/base/math.h"
 #include "xenia/base/platform.h"
 #include "xenia/gpu/gpu_flags.h"
 #include "xenia/gpu/shader_translator.h"
@@ -44,7 +45,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
     // version number! Backends add it to their dated
     // PipelineDescription::kVersion, so bumping either one is enough. Only
     // ever raise it, a reverted layout change needs another bump.
-    static constexpr uint32_t kVersion = 23;
+    static constexpr uint32_t kVersion = 28;
 
     enum class DepthStencilMode : uint32_t {
       kNoModifiers,
@@ -116,6 +117,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
       // from the raw position, after the user clip plane and vertex kill cull
       // distances (see draw_util::IsDiscardBandCulledWithCullDistances).
       uint32_t discard_band_cull_distances : 1;
+      // A 2D fetch of the shader is from a 3D or a stacked texture, so 2D
+      // fetches are 3D ones with Z from the third source component (see
+      // Features::fetch_2d_as_3d).
+      uint32_t fetch_2d_as_3d : 1;
     } vertex;
     struct PixelShaderModification {
       // uint32_t 0.
@@ -136,12 +141,22 @@ class SpirvShaderTranslator : public ShaderTranslator {
       // has no such state, so it aliases these bits as fsi_msaa_samples. The
       // two paths are mutually exclusive per device.
       DepthStencilMode depth_stencil_mode : 3;
-      // For host render targets with MIN/MAX blend op - the source blend factor
-      // to pre-multiply the shader output by (since Vulkan/D3D12 MIN/MAX
-      // ignores blend factors, but Xbox 360 applies them). kOne means no
-      // pre-multiply. Only RT0 is supported for now.
-      xenos::BlendFactor rt0_blend_rgb_factor_for_premult : 5;
-      xenos::BlendFactor rt0_blend_a_factor_for_premult : 5;
+      // For host render targets with MIN/MAX blend op and SRC_ALPHA, ONE
+      // factors - pre-multiply the shader output by the source alpha (since
+      // Vulkan/D3D12 MIN/MAX ignores blend factors, but Xbox 360 applies
+      // them). Only RT0 is supported for now.
+      uint32_t rt0_rgb_premult_src_alpha : 1;
+      uint32_t rt0_a_premult_src_alpha : 1;
+      // For host render targets - RT0 is the only target, it's a 16-bit fixed
+      // format remapped to SNORM, and its blending takes source factors. The
+      // shader outputs the source without the remap at index 1 for the
+      // blender's SRC1 factors.
+      uint32_t rt0_dual_source_blend : 1;
+      // The FSI path needs these on top of the bits it carves from the host
+      // render target fields. The host render target path keeps the 7e3 alpha
+      // companion mask in the lower 4 (see alpha_7e3_companions) and
+      // fetch_2d_as_3d in the next.
+      uint32_t fsi_only_bits : 7;
       // For host render targets - which color render targets are actually
       // bound.
       uint32_t color_targets_used : xenos::kMaxColorRenderTargets;
@@ -174,17 +189,18 @@ class SpirvShaderTranslator : public ShaderTranslator {
       // The shifts assume the widths declared above. Nothing in C++ can
       // measure a bitfield, so set_fsi_bits round-trips as the guard.
       uint32_t fsi_bits() const {
-        return uint32_t(depth_stencil_mode) |
-               (uint32_t(rt0_blend_rgb_factor_for_premult) << 3) |
-               (uint32_t(rt0_blend_a_factor_for_premult) << 8) |
-               (color_targets_used << 13) | (resolution_scale_native << 17);
+        return uint32_t(depth_stencil_mode) | (rt0_rgb_premult_src_alpha << 3) |
+               (rt0_a_premult_src_alpha << 4) | (rt0_dual_source_blend << 5) |
+               (fsi_only_bits << 6) | (color_targets_used << 13) |
+               (resolution_scale_native << 17);
       }
       void set_fsi_bits(uint32_t bits) {
         assert_zero(bits >> kFsiBitCount);
         depth_stencil_mode = DepthStencilMode(bits & 0x7);
-        rt0_blend_rgb_factor_for_premult =
-            xenos::BlendFactor((bits >> 3) & 0x1F);
-        rt0_blend_a_factor_for_premult = xenos::BlendFactor((bits >> 8) & 0x1F);
+        rt0_rgb_premult_src_alpha = (bits >> 3) & 1;
+        rt0_a_premult_src_alpha = (bits >> 4) & 1;
+        rt0_dual_source_blend = (bits >> 5) & 1;
+        fsi_only_bits = (bits >> 6) & 0x7F;
         color_targets_used = (bits >> 13) & 0xF;
         resolution_scale_native = (bits >> 17) & 1;
         // Catches a field having been narrowed under the shifts above.
@@ -217,6 +233,19 @@ class SpirvShaderTranslator : public ShaderTranslator {
       bool fsi_no_blending() const { return fsi_no_blending_or_zpd_total != 0; }
       void set_fsi_no_blending(bool value) {
         fsi_no_blending_or_zpd_total = uint32_t(value);
+      }
+      // Host render target path - the color render targets that also output
+      // their alpha at location 4 + index, to their 2-bit alpha companion.
+      uint32_t alpha_7e3_companions() const { return fsi_only_bits & 0xF; }
+      void set_alpha_7e3_companions(uint32_t mask) {
+        assert_zero(mask >> xenos::kMaxColorRenderTargets);
+        fsi_only_bits = (fsi_only_bits & ~uint32_t(0xF)) | mask;
+      }
+      // Host render target path - as vertex.fetch_2d_as_3d.
+      bool fetch_2d_as_3d() const { return (fsi_only_bits >> 4) & 1; }
+      void set_fetch_2d_as_3d(bool value) {
+        fsi_only_bits =
+            (fsi_only_bits & ~uint32_t(1 << 4)) | (uint32_t(value) << 4);
       }
       bool zpd_total() const { return fsi_no_blending_or_zpd_total != 0; }
       void set_zpd_total(bool value) {
@@ -262,12 +291,6 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSysFlag_ConvertColor1ToGamma_Shift,
     kSysFlag_ConvertColor2ToGamma_Shift,
     kSysFlag_ConvertColor3ToGamma_Shift,
-    // Host render targets: the color target is 7e3 (k_2_10_10_10_FLOAT*),
-    // which can't hold infinity or NaN - clamp like the Xenos does on export.
-    kSysFlag_ClampColor0To7e3_Shift,
-    kSysFlag_ClampColor1To7e3_Shift,
-    kSysFlag_ClampColor2To7e3_Shift,
-    kSysFlag_ClampColor3To7e3_Shift,
 
     kSysFlag_FSIDepthStencil_Shift,
     kSysFlag_FSIDepthPassIfLess_Shift,
@@ -288,6 +311,14 @@ class SpirvShaderTranslator : public ShaderTranslator {
     // taking into account the potential relation with occlusion queries (but
     // should be safe at least temporarily).
     kSysFlag_FSIDepthStencilEarlyWrite_Shift,
+
+    // Host render targets: whether color target N is k_2_10_10_10_FLOAT, which
+    // converts the color to 7e3 before blending. Its host float16 render target
+    // would blend whatever it's given.
+    kSysFlag_ConvertColor0To7e3_Shift,
+    kSysFlag_ConvertColor1To7e3_Shift,
+    kSysFlag_ConvertColor2To7e3_Shift,
+    kSysFlag_ConvertColor3To7e3_Shift,
 
     kSysFlag_Count,
 
@@ -320,7 +351,6 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSysFlag_ConvertColor1ToGamma = 1u << kSysFlag_ConvertColor1ToGamma_Shift,
     kSysFlag_ConvertColor2ToGamma = 1u << kSysFlag_ConvertColor2ToGamma_Shift,
     kSysFlag_ConvertColor3ToGamma = 1u << kSysFlag_ConvertColor3ToGamma_Shift,
-    kSysFlag_ClampColor0To7e3 = 1u << kSysFlag_ClampColor0To7e3_Shift,
     kSysFlag_FSIDepthStencil = 1u << kSysFlag_FSIDepthStencil_Shift,
     kSysFlag_FSIDepthPassIfLess = 1u << kSysFlag_FSIDepthPassIfLess_Shift,
     kSysFlag_FSIDepthPassIfEqual = 1u << kSysFlag_FSIDepthPassIfEqual_Shift,
@@ -329,6 +359,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSysFlag_FSIStencilTest = 1u << kSysFlag_FSIStencilTest_Shift,
     kSysFlag_FSIDepthStencilEarlyWrite =
         1u << kSysFlag_FSIDepthStencilEarlyWrite_Shift,
+    kSysFlag_ConvertColor0To7e3 = 1u << kSysFlag_ConvertColor0To7e3_Shift,
   };
   static_assert(kSysFlag_Count <= 32, "Too many flags in the system constants");
 
@@ -446,7 +477,9 @@ class SpirvShaderTranslator : public ShaderTranslator {
     float tessellation_padding0[2];
     uint32_t tessellation_vertex_index_endian;
     uint32_t tessellation_vertex_index_offset;
-    uint32_t tessellation_vertex_index_min_max[2];
+    // VGT_MIN_VTX_INDX and VGT_MAX_VTX_INDX, the vertex index clamp of vertex
+    // and hull shaders.
+    uint32_t vertex_index_min_max[2];
 
     // Ucode interpreter VS placeholder. Guest VS ucode location in shared
     // memory as a dword address, and its control-flow instruction count. Zero
@@ -473,17 +506,51 @@ class SpirvShaderTranslator : public ShaderTranslator {
     // 0 when it's in the viewport.
     float param_gen_window_offset[2];
     uint32_t param_gen_window_offset_padding[2];
+
+    // color_exp_bias for the alpha. Host render targets remapping 16_16_16_16
+    // to SNORM remap the alpha only where it's written, elsewhere it's only a
+    // blend factor.
+    float color_alpha_exp_bias[4];
+
+    // Host render targets: GetColorUnormMax of each color render target's
+    // format, or kColorUnormMaxFloat16.
+    uint32_t color_unorm_max[4];
   };
 
-  // xenos_draw.glsli reads these tessellation fields from the system constants
-  // UBO at these fixed std140 offsets. Keep them in sync.
-  static_assert(
-      offsetof(SystemConstants, tessellation_factor_range) == 512 &&
-          offsetof(SystemConstants, tessellation_vertex_index_endian) == 528 &&
-          offsetof(SystemConstants, tessellation_vertex_index_offset) == 532 &&
-          offsetof(SystemConstants, tessellation_vertex_index_min_max) == 536,
-      "Keep xenos_draw.glsli tessellation offsets in sync with "
-      "SystemConstants");
+  // For host render targets, the maximum of the RGB in the lower 16 bits and of
+  // the alpha in the upper of a fixed-point format the pixel shader converts
+  // the color to itself, 0 for other formats. Its conversion truncates to 23
+  // fractional bits and rounds half up, more precisely than the host's.
+  static uint32_t GetColorUnormMax(xenos::ColorRenderTargetFormat format) {
+    switch (format) {
+      case xenos::ColorRenderTargetFormat::k_8_8_8_8:
+        return 255 | (255 << 16);
+      case xenos::ColorRenderTargetFormat::k_2_10_10_10:
+        return 1023 | (3 << 16);
+      case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10:
+        // The alpha has 10 bits too, the host render target only 2, which
+        // keep its rounding. The blending still takes all 10.
+        return 1023 | (1023 << 16);
+      default:
+        return 0;
+    }
+  }
+  // A 16-bit float render target drawn through its 16-bit unorm view, which
+  // takes the Xenos float16 bits as the quotient. In the lower 16 bits, and in
+  // the upper too with blue and alpha.
+  static constexpr uint32_t kColorUnormMaxFloat16 = 0xFFFF;
+
+  // xenos_draw.glsli reads these fields from the system constants UBO at these
+  // fixed std140 offsets, and ucode_interpreter.vs.slang the vertex index
+  // range. Keep them in sync.
+  static_assert(offsetof(SystemConstants, tessellation_factor_range) == 512 &&
+                    offsetof(SystemConstants,
+                             tessellation_vertex_index_endian) == 528 &&
+                    offsetof(SystemConstants,
+                             tessellation_vertex_index_offset) == 532 &&
+                    offsetof(SystemConstants, vertex_index_min_max) == 536,
+                "Keep xenos_draw.glsli tessellation offsets in sync with "
+                "SystemConstants");
 
   enum ConstantBuffer : uint32_t {
     kConstantBufferSystem,
@@ -577,9 +644,23 @@ class SpirvShaderTranslator : public ShaderTranslator {
 
     bool demote_to_helper_invocation;
 
+    // VK_EXT_shader_subgroup_vote, to decide predicated control flow for the
+    // whole subgroup like the Xenos does for its vector.
+    bool subgroup_vote = false;
+
     bool fragment_shader_barycentric;
+    // The most interpolators the backend's geometry shader passes for precise
+    // interpolation without barycentrics, 0 if it has no geometry shaders.
+    uint32_t max_geometry_shader_interpolators = 0;
 
     bool allow_float_contraction = false;
+
+    // A 2D fetch from a 3D or a stacked texture is a 3D fetch with Z from the
+    // third source component. Shaders always bind 3D textures for their 2D
+    // fetches too, and the modifications for draws having such a texture
+    // translate the 2D fetches as 3D ones. Not on the FSI path for pixel
+    // shaders, which has no modification bit left.
+    bool fetch_2d_as_3d = false;
   };
 
   SpirvShaderTranslator(const Features& features,
@@ -610,6 +691,18 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // Feature set the translator emits for, so host helper shaders (e.g. the
   // built-in geometry shader) can match the SPIR-V version and float controls.
   const Features& features() const { return features_; }
+
+  // Precise interpolation without barycentrics, where the geometry shader
+  // passes the first vertex's interpolators and which of their components are
+  // equal at every vertex, for the pixel shader to use instead of the
+  // hardware's interpolation.
+  bool UsesPreciseInterpolationGeometryShader(
+      uint32_t interpolator_mask) const {
+    uint32_t interpolator_count = xe::bit_count(interpolator_mask);
+    return precise_interpolation_ && !features_.fragment_shader_barycentric &&
+           interpolator_count &&
+           interpolator_count <= features_.max_geometry_shader_interpolators;
+  }
 
   static constexpr uint32_t GetSharedMemoryStorageBufferCountLog2(
       uint32_t max_storage_buffer_range) {
@@ -770,12 +863,30 @@ class SpirvShaderTranslator : public ShaderTranslator {
                Shader::HostVertexShaderType::kRectangleListAsTriangleStrip;
   }
 
+  // Whether predicated control flow is decided for the whole subgroup.
+  bool UsesSubgroupVotes() const { return features_.subgroup_vote; }
+
   // The host render target path's fields of the pixel modification. The FSI
   // path keeps the EDRAM ROP's specialization in those same bits, so reading
   // them there is a bug - assert rather than leave it to review.
   Modification GetHostRtShaderModification() const {
     assert_false(edram_fragment_shader_interlock_);
     return GetSpirvShaderModification();
+  }
+
+  // Whether the shader binds 3D textures for its 2D fetches.
+  bool AreFetches2DAs3DPossible() const {
+    return features_.fetch_2d_as_3d &&
+           (!is_pixel_shader() || !edram_fragment_shader_interlock_);
+  }
+  // Whether the 2D fetches are translated as 3D ones.
+  bool AreFetches2DAs3D() const {
+    if (!AreFetches2DAs3DPossible()) {
+      return false;
+    }
+    Modification modification = GetSpirvShaderModification();
+    return is_pixel_shader() ? modification.pixel.fetch_2d_as_3d()
+                             : modification.vertex.fetch_2d_as_3d != 0;
   }
 
   // The modification bit is shared with fsi_no_blending, so it only means
@@ -852,6 +963,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
   void ResetUcodeInvocationStateInMain();
   void ResetVertexShaderInvocationStateInMain();
   void WriteVertexIndexToRegister0(spv::Id vertex_index);
+  // Wraps the index with the offset already added to 24 bits and clamps it to
+  // VGT_MIN_VTX_INDX and VGT_MAX_VTX_INDX, as the vertex grouper does. Takes
+  // and returns an int.
+  spv::Id ClampVertexIndex(spv::Id vertex_index);
 
   void StartFragmentShaderBeforeMain();
   void StartFragmentShaderInMain();
@@ -861,16 +976,34 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // float24 conversion, or the host RT decal bias path.
   void CompleteFragmentShader_DSV_DepthTo24Bit();
 
+  // Which lanes pass a predicate check.
+  enum class PredicateVote {
+    // Each lane where the predicate matches.
+    kPerLane,
+    // The whole subgroup if the predicate matches in any lane.
+    kAny,
+    // The whole subgroup only if the predicate matches in all lanes.
+    kAll,
+  };
+  // Whether the predicate equals the condition in any or in all lanes of the
+  // subgroup.
+  spv::Id SubgroupVotePredicate(bool condition, bool all);
+
   // Updates the current flow control condition (to be called in the beginning
   // of exec and in jumps), closing the previous conditionals if needed.
   // However, if the condition is not different, the instruction-level predicate
   // conditional also won't be closed - this must be checked separately if
   // needed (for example, in jumps).
+  // With subgroup votes, a predicated exec runs if any lane passes, and a
+  // predicated jump is taken only if all lanes pass.
   void UpdateExecConditionals(ParsedExecInstruction::Type type,
-                              uint32_t bool_constant_index, bool condition);
+                              uint32_t bool_constant_index, bool condition,
+                              bool is_jump = false);
   // Opens or reopens the predicate check conditional for the instruction.
   // Should be called before processing a non-control-flow instruction.
-  void UpdateInstructionPredication(bool predicated, bool condition);
+  void UpdateInstructionPredication(
+      bool predicated, bool condition,
+      PredicateVote vote = PredicateVote::kPerLane);
   // Closes the instruction-level predicate conditional if it's open, useful if
   // a control flow instruction needs to do some code which needs to respect the
   // current exec conditional, but can't itself be predicated.
@@ -954,6 +1087,8 @@ class SpirvShaderTranslator : public ShaderTranslator {
   spv::Id RoundTowardZero(spv::Id rounded, spv::Id error, spv::Id a, spv::Id b);
   // Pack/unpack two floats as Xbox 360 extended-range float16, where exponent
   // 31 is a large finite value (up to +-131008), not Inf/NaN.
+  // The lanes version returns them in a uint2 rather than one uint.
+  spv::Id PackFloat16x2ExtendedRangeLanes(spv::Id float2_value);
   spv::Id PackFloat16x2ExtendedRange(spv::Id float2_value);
   spv::Id UnpackFloat16x2ExtendedRange(spv::Id packed_uint);
   // Conditionally discard the current fragment. Changes the build point.
@@ -1027,9 +1162,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
                           spv::Id image_unsigned, spv::Id image_signed,
                           spv::Id sampler, spv::Id is_all_signed);
   // The explicit LOD, or the bias of a computed one: the fetch constant's, the
-  // register's and the instruction's.
+  // register's (unless ignore_register_lod) and the instruction's.
   spv::Id TextureFetchLod(const ParsedTextureFetchInstruction& instr,
-                          spv::Id fetch_constant_word_4_signed);
+                          spv::Id fetch_constant_word_4_signed,
+                          bool ignore_register_lod);
   // getBCF's lane 0 and lanes 1 to 3.
   void TextureBorderColorFrac(const ParsedTextureFetchInstruction& instr,
                               spv::Id& lane_0_out, spv::Id& lanes_1_3_out);
@@ -1094,6 +1230,8 @@ class SpirvShaderTranslator : public ShaderTranslator {
                              float threshold_base, spv::Id threshold_offset,
                              float threshold_offset_scale, spv::Id alpha,
                              spv::Id& coverage_out);
+  // The RB_COLORCONTROL threshold offset of the guest pixel as a float.
+  spv::Id FSI_AlphaToMaskThresholdOffset(spv::Id alpha_to_mask_constant);
 
   // Alpha to coverage main function.
   void FSI_AlphaToMask();
@@ -1332,11 +1470,13 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSystemConstantTessellationFactorRange,
     kSystemConstantTessellationVertexIndexEndian,
     kSystemConstantTessellationVertexIndexOffset,
-    kSystemConstantTessellationVertexIndexMinMax,
+    kSystemConstantVertexIndexMinMax,
     kSystemConstantInterpreterUcodeBaseDwords,
     kSystemConstantInterpreterCfInstrCount,
     kSystemConstantTextureIntegerScaleBits,
     kSystemConstantParamGenWindowOffset,
+    kSystemConstantColorAlphaExpBias,
+    kSystemConstantColorUnormMax,
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;
@@ -1379,6 +1519,13 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // fragment_shader_barycentric is enabled). Stores the array variable
   // (float4[3]) for each interpolator.
   std::array<spv::Id, xenos::kMaxInterpolators> input_interpolators_per_vertex_;
+
+  // PS, the geometry shader's precise interpolation inputs, the first vertex's
+  // interpolators (float4) and which components are equal (uint2, 4 bits per
+  // interpolator in mask order).
+  std::array<spv::Id, xenos::kMaxInterpolators>
+      input_interpolators_first_vertex_;
+  spv::Id input_interpolators_equal_;
 
   // VS output or PS input, only the ones that are needed (spv::NoResult for the
   // unneeded interpolators), indexed by the guest interpolator index - float4.
@@ -1428,6 +1575,11 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // These are write-only and populated at the end of the shader from
   // output_or_var_fragment_data_.
   std::array<spv::Id, xenos::kMaxColorRenderTargets> output_fragment_data_;
+  // FBO only: the same color for the 2-bit alpha companion of a 7e3 render
+  // target, at location 4 + index.
+  std::array<spv::Id, xenos::kMaxColorRenderTargets> output_fragment_alpha_7e3_;
+  // FBO only: RT0's index 1 output for dual-source blending.
+  spv::Id output_fragment_data_rt0_blend_source_;
 
   // Function-scoped staging variable for guest oDepth writes. Used by both
   // FSI (which writes the value to the EDRAM buffer inside the interlock)
@@ -1626,9 +1778,13 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // When cf_exec_conditional_merge_ is not null, the expected bool constant or
   // predicate value for the current exec conditional.
   bool cf_exec_condition_;
+  // Which lanes pass the exec conditional when it's based on the predicate.
+  PredicateVote cf_exec_predicate_vote_ = PredicateVote::kPerLane;
   // When cf_instruction_predicate_merge_ is not null, the expected predicate
   // value for the current or the last instruction.
   bool cf_instruction_predicate_condition_;
+  // Which lanes pass the instruction-level conditional when it's open.
+  PredicateVote cf_instruction_predicate_vote_ = PredicateVote::kPerLane;
   // Whether there was a `setp` in the current exec before the current
   // instruction, thus instruction-level predicate value can be different than
   // the exec-level predicate value, and can't merge two execs with the same

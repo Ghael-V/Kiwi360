@@ -162,7 +162,22 @@ class VulkanCommandProcessor final : public CommandProcessor {
   void InvalidateGpuMemory() override;
   void ClearReadbackBuffers() override;
 
+  void TracePlaybackWillWriteMemory(uint32_t base_ptr,
+                                    uint32_t length) override;
   void TracePlaybackWroteMemory(uint32_t base_ptr, uint32_t length) override;
+  // Waits for all GPU work, then copies its output in [base, base + size) into
+  // guest RAM so the range can be read through the physical view, which read
+  // watches don't cover. Without zero-copy, resolve output otherwise reaches
+  // guest RAM only when the CPU faults on it and staged memexport output only
+  // at frame end.
+  bool AwaitGuestMemoryWrites(uint32_t base, uint32_t size) override {
+    if (!AwaitAllQueueOperationsCompletion()) {
+      return false;
+    }
+    FlushMemexportStagingReadback();
+    ProvideResolveOutput(base, size, false);
+    return true;
+  }
 
   void InitializeShaderStorage(
       const std::filesystem::path& cache_root, uint32_t title_id, bool blocking,
@@ -183,6 +198,12 @@ class VulkanCommandProcessor final : public CommandProcessor {
   DeferredCommandBuffer& deferred_command_buffer() {
     assert_true(submission_open_);
     return deferred_command_buffer_;
+  }
+  // Returns the command list executed ahead of deferred_command_buffer() in the
+  // currently open submission, outside any render pass.
+  DeferredCommandBuffer& early_upload_command_buffer() {
+    assert_true(submission_open_);
+    return early_upload_command_buffer_;
   }
 
   bool submission_open() const { return submission_open_; }
@@ -230,6 +251,16 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // Returns whether any barriers have been submitted - if true is returned, the
   // render pass will also be closed.
   bool SubmitBarriers(bool force_end_render_pass);
+
+  // Records a dispatch writing chunk_count KB of 1x data at dest_offset in
+  // dest_buffer, one sample of each pixel of 1 << pixel_size_log2 bytes picked
+  // from the scaled resolve data at source_offset in scaled_buffer: the
+  // (scale / 2, scale / 2) one if sample_center, else the top-left one. The
+  // caller inserts the barriers for both buffers.
+  bool RecordResolveDownscale(VkBuffer scaled_buffer, uint64_t source_offset,
+                              uint32_t pixel_size_log2, uint32_t chunk_count,
+                              bool sample_center, VkBuffer dest_buffer,
+                              VkDeviceSize dest_offset);
 
   // If [base_bytes, base_bytes + size_bytes) holds memexport output (which
   // under two-buffer routing lives in the host-imported buffer aliasing guest
@@ -318,9 +349,8 @@ class VulkanCommandProcessor final : public CommandProcessor {
   std::string MakeTitleStateSuffix() const override;
   XE_FORCEINLINE
   void WriteRegister(uint32_t index, uint32_t value) override;
-  XE_FORCEINLINE
-  virtual void WriteRegistersFromMem(uint32_t start_index, uint32_t* base,
-                                     uint32_t num_registers) override;
+
+#include "../register_write_command_processor_declare.h"
 
   void OnGammaRamp256EntryTableValueWritten() override;
   void OnGammaRampPWLValueWritten() override;
@@ -369,17 +399,19 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // ReadbackStagingSlot.
 #include "../command_processor_readback_staging.inc"
   void OrderReadbackStagingWrite(VkBuffer staging_buffer);
+  void SnapshotMemexportForReadback();
   void StageMemexportReadback();
-  void StageMemexportReadbackRanges(
-      const std::vector<draw_util::MemExportRange>& ranges);
+  void RecordMemexportOutputCopies(
+      const std::vector<MemexportDrawStaging>& stagings);
   void KiwiRecordPendingMemexportReadback();
   void KiwiOnGuestMemorySync() override {
     if (shared_memory_) {
       shared_memory_->KiwiNoteGuestMemorySync();
     }
   }
-  // Export ranges (address, length) waiting for KiwiRecordPendingMemexportReadback.
-  std::vector<std::pair<uint32_t, uint32_t>> kiwi_pending_memexport_readback_;
+  // Export staging slots, one per range, whose output copies wait for
+  // KiwiRecordPendingMemexportReadback.
+  std::vector<MemexportDrawStaging> kiwi_pending_memexport_staging_;
   void FlushMemexportStagingReadback();
   void AwaitMemexportSubmission(uint64_t submission) {
     CheckSubmissionCompletionAndDeviceLoss(submission);
@@ -397,8 +429,10 @@ class VulkanCommandProcessor final : public CommandProcessor {
     uint64_t key;
     uint32_t address;
     uint32_t length;
-    // Where address lies in the slot's buffer.
+    // Where address lies in the slot's snapshot of the range from before the
+    // export. Its output lies snapshot_size further.
     uint32_t offset;
+    uint32_t snapshot_size;
   };
   std::vector<MemexportStagedRange> memexport_staged_;
   // For EnsureMemexportRangeInDeviceBuffer.
@@ -774,6 +808,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   std::vector<CommandBuffer> command_buffers_writable_;
   std::deque<std::pair<uint64_t, CommandBuffer>> command_buffers_submitted_;
   DeferredCommandBuffer deferred_command_buffer_;
+  DeferredCommandBuffer early_upload_command_buffer_;
 
   // Kiwi360: asynchronous submission. Mid-frame submissions hand their
   // recorded commands to a worker that writes them into the Vulkan command
@@ -1138,9 +1173,12 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // Currently bound graphics pipeline, either from the pipeline cache (with
   // potentially deferred creation - current_external_graphics_pipeline_ is
   // VK_NULL_HANDLE in this case) or a non-Xenos one
-  // (current_guest_graphics_pipeline_ is VK_NULL_HANDLE in this case).
-  // TODO(Triang3l): Change to a deferred compilation handle.
+  // (current_guest_graphics_pipeline_ is VK_NULL_HANDLE in this case). One
+  // from the pipeline cache bound late is current_guest_graphics_pipeline_late_
+  // instead, with both handles VK_NULL_HANDLE.
   VkPipeline current_guest_graphics_pipeline_;
+  const VulkanPipelineCache::Pipeline* current_guest_graphics_pipeline_late_ =
+      nullptr;
   VkPipeline current_external_graphics_pipeline_;
   VkPipeline current_external_compute_pipeline_;
 

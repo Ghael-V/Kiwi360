@@ -21,7 +21,6 @@
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/apu/audio_system.h"
 #include "xenia/base/assert.h"
-#include "xenia/base/byte_stream.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/debugging.h"
@@ -50,6 +49,7 @@
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/content_manager.h"
 #include "xenia/kernel/xam/indie_game.h"
+#include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/system_manifest.h"
 #include "xenia/kernel/xam/title_image_device.h"
 #include "xenia/kernel/xam/ui/disc_swap_ui.h"
@@ -159,7 +159,8 @@ DEFINE_bool(allow_game_relative_writes, false,
 #define APU_OPTIONS "[xaudio2, sdl, nop]"
 #define GPU_OPTIONS "[d3d12, vulkan, null]"
 DEFINE_string(apu, "xaudio2", "Audio system. Use: " APU_OPTIONS, "APU");
-DEFINE_string(gpu, "d3d12", "Graphics system. Use: " GPU_OPTIONS, "GPU");
+DEFINE_string(gpu, "vulkan", "Graphics system. Use: " GPU_OPTIONS, "GPU");
+UPDATE_from_string(gpu, 2026, 11, 30, 1, "d3d12");
 #elif XE_PLATFORM_ANDROID
 #define APU_OPTIONS "[aaudio, nop]"
 #define GPU_OPTIONS "[vulkan, null]"
@@ -234,9 +235,7 @@ Emulator::Emulator(const std::filesystem::path& command_line,
       main_thread_(),
       title_id_(std::nullopt),
       game_info_database_(),
-      paused_(false),
-      restoring_(false),
-      restore_fence_() {
+      live_friends_(std::make_unique<kernel::xam::LiveFriends>()) {
   if (cvars::priority_class != 0) {
     if (SetProcessPriorityClass(cvars::priority_class)) {
       XELOGI("Higher priority class request: Successful. New priority: {}",
@@ -318,7 +317,6 @@ void Emulator::Shutdown() {
   title_name_.clear();
   title_version_.clear();
   game_info_database_.reset();
-  paused_ = false;
   boot_animation_requested_ = false;
 
   XELOGI("Emulator::Shutdown: teardown complete");
@@ -363,10 +361,6 @@ X_STATUS Emulator::Setup(
   Clock::SetGuestSystemTime(Clock::QueryHostSystemTime());
   // This can be adjusted dynamically, as well.
   Clock::set_guest_time_scalar(cvars::time_scalar);
-
-  // Before we can set thread affinity we must enable the process to use all
-  // logical processors.
-  xe::threading::EnableAffinityConfiguration();
 
   XELOGI("{}: Initializing Memory...", __func__);
   // Create memory system first, as it is required for other systems.
@@ -1620,164 +1614,6 @@ X_STATUS Emulator::InstallContentPackage(
   return error_code;
 }
 
-void Emulator::Pause() {
-  if (paused_) {
-    return;
-  }
-  paused_ = true;
-
-  // Don't hold the lock on this (so any waits follow through)
-  graphics_system_->Pause();
-  audio_system_->Pause();
-
-  auto lock = global_critical_region::AcquireDirect();
-  auto threads =
-      kernel_state()->object_table()->GetObjectsByType<kernel::XThread>(
-          kernel::XObject::Type::Thread);
-  auto current_thread = kernel::XThread::IsInThread()
-                            ? kernel::XThread::GetCurrentThread()
-                            : nullptr;
-  for (auto thread : threads) {
-    // Don't pause ourself or host threads.
-    if (thread == current_thread || !thread->can_debugger_suspend()) {
-      continue;
-    }
-
-    if (thread->is_running()) {
-      thread->thread()->Suspend(nullptr);
-    }
-  }
-
-  XELOGD("! EMULATOR PAUSED !");
-}
-
-void Emulator::Resume() {
-  if (!paused_) {
-    return;
-  }
-  paused_ = false;
-  XELOGD("! EMULATOR RESUMED !");
-
-  graphics_system_->Resume();
-  audio_system_->Resume();
-
-  auto threads =
-      kernel_state()->object_table()->GetObjectsByType<kernel::XThread>(
-          kernel::XObject::Type::Thread);
-  for (auto thread : threads) {
-    if (!thread->can_debugger_suspend()) {
-      // Don't pause host threads.
-      continue;
-    }
-
-    if (!thread->is_running()) {
-      thread->thread()->Resume(nullptr);
-    }
-  }
-}
-
-bool Emulator::SaveToFile(const std::filesystem::path& path) {
-  Pause();
-
-  filesystem::CreateEmptyFile(path);
-  auto map = MappedMemory::Open(path, MappedMemory::Mode::kReadWrite, 0, 2_GiB);
-  if (!map) {
-    return false;
-  }
-
-  // Save the emulator state to a file
-  ByteStream stream(map->data(), map->size());
-  stream.Write(kEmulatorSaveSignature);
-  stream.Write(title_id_.has_value());
-  if (title_id_.has_value()) {
-    stream.Write(title_id_.value());
-  }
-
-  // It's important we don't hold the global lock here! XThreads need to step
-  // forward (possibly through guarded regions) without worry!
-  processor_->Save(&stream);
-  graphics_system_->Save(&stream);
-  audio_system_->Save(&stream);
-  kernel_state_->Save(&stream);
-  memory_->Save(&stream);
-  map->Close(stream.offset());
-
-  Resume();
-  return true;
-}
-
-bool Emulator::RestoreFromFile(const std::filesystem::path& path) {
-  // Restore the emulator state from a file
-  auto map = MappedMemory::Open(path, MappedMemory::Mode::kReadWrite);
-  if (!map) {
-    return false;
-  }
-
-  restoring_ = true;
-
-  // Terminate any loaded titles.
-  Pause();
-  kernel_state_->TerminateTitle();
-
-  auto lock = global_critical_region::AcquireDirect();
-  ByteStream stream(map->data(), map->size());
-  if (stream.Read<uint32_t>() != kEmulatorSaveSignature) {
-    return false;
-  }
-
-  auto has_title_id = stream.Read<bool>();
-  std::optional<uint32_t> title_id;
-  if (!has_title_id) {
-    title_id = {};
-  } else {
-    title_id = stream.Read<uint32_t>();
-  }
-  if (title_id_.has_value() != title_id.has_value() ||
-      title_id_.value() != title_id.value()) {
-    // Swapping between titles is unsupported at the moment.
-    assert_always();
-    return false;
-  }
-
-  if (!processor_->Restore(&stream)) {
-    XELOGE("Could not restore processor!");
-    return false;
-  }
-  if (!graphics_system_->Restore(&stream)) {
-    XELOGE("Could not restore graphics system!");
-    return false;
-  }
-  if (!audio_system_->Restore(&stream)) {
-    XELOGE("Could not restore audio system!");
-    return false;
-  }
-  if (!kernel_state_->Restore(&stream)) {
-    XELOGE("Could not restore kernel state!");
-    return false;
-  }
-  if (!memory_->Restore(&stream)) {
-    XELOGE("Could not restore memory!");
-    return false;
-  }
-
-  // Update the main thread.
-  auto threads =
-      kernel_state_->object_table()->GetObjectsByType<kernel::XThread>();
-  for (auto thread : threads) {
-    if (thread->main_thread()) {
-      main_thread_ = thread;
-      break;
-    }
-  }
-
-  Resume();
-
-  restore_fence_.Signal();
-  restoring_ = false;
-
-  return true;
-}
-
 void Emulator::RelaunchTitle(const std::string& host_path,
                              const std::string& launch_module,
                              uint32_t launch_flags,
@@ -1899,14 +1735,7 @@ void Emulator::RelaunchTitle(const std::string& host_path,
 }
 
 bool Emulator::CanRelaunchInProcess() {
-  if (!cvars::in_process_title_relaunch) {
-    return false;
-  }
-#if XE_PLATFORM_WIN32
-  return true;
-#else
-  return kernel::GuestScheduler::enabled();
-#endif
+  return cvars::in_process_title_relaunch;
 }
 
 void Emulator::ResetTitle() {
@@ -1914,6 +1743,8 @@ void Emulator::ResetTitle() {
   ++relaunch_requests_;
   std::lock_guard<std::recursive_mutex> launch_lock(launch_mutex_);
   XELOGI("ResetTitle: stopping title and resetting kernel");
+  // Before anything is torn down, so it is the state the title was left in.
+  kernel_state_->guest_scheduler()->ReportStateOnStop();
 
   relaunching_ = true;
   on_title_closing();
@@ -2328,7 +2159,6 @@ void Emulator::HaltCrashedGuestThread(uint32_t pc, std::string_view fault) {
   if (thread->fiber()) {
     HaltCrashedFiberThunk();
   }
-  thread->Suspend(nullptr);
   while (true) {
     xe::threading::NanoSleep(int64_t(1'000'000'000));
   }
@@ -2391,21 +2221,16 @@ bool Emulator::ExceptionCallback(Exception* ex) {
   auto code_base = code_cache->execute_base_address();
   auto code_end = code_base + code_cache->total_size();
 
-  if (!processor()->is_debugger_attached() && debugging::IsDebuggerAttached()) {
-    // If Xenia's debugger isn't attached but another one is, pass it to that
-    // debugger.
+  if (debugging::IsDebuggerAttached()) {
+    // Pass it to the attached host debugger.
     return false;
-  } else if (processor()->is_debugger_attached()) {
-    // Let the debugger handle this exception. It may decide to continue past
-    // it (if it was a stepping breakpoint, etc).
-    return processor()->OnUnhandledException(ex);
   }
 
   if (!(ex->pc() >= code_base && ex->pc() < code_end)) {
-    // Not in JIT'd guest code. In host-thread mode let the OS default handler
-    // deal with it. In fiber mode the faulting thread is the shared dispatch
-    // loop, so if a fiber is current halt just that fiber to keep the
-    // dispatcher and the other fibers alive.
+    // Not in JIT'd guest code. On a host-routine thread let the OS default
+    // handler deal with it. On a fiber the faulting thread is the shared
+    // dispatch loop, so halt just that fiber to keep the dispatcher and the
+    // other fibers alive.
     if (auto* fiber_self = kernel::XThread::GetCurrentFiberThread()) {
       // ASLR moves the absolute PC each run, so log a stable module offset that
       // resolves against the pdb with "ln xenia_edge+<offset>".
@@ -2524,9 +2349,10 @@ bool Emulator::ExceptionCallback(Exception* ex) {
   }
   ReportGuestCrash(FormatGuestCrashDump(current_thread, pc, fault));
 
-  // Halt the crashed thread without unwinding the rest of the emulator. Host
-  // mode suspends self. Fiber mode diverts the resume PC to a halt thunk, since
-  // calling Suspend here would yield from inside the exception handler.
+  // Halt the crashed thread without unwinding the rest of the emulator. A
+  // host-routine thread suspends itself. A fiber diverts the resume PC to a
+  // halt thunk, since calling Suspend here would yield from inside the
+  // exception handler.
   if (current_thread->fiber()) {
     DivertToThunk(ex, &HaltCrashedFiberThunk);
     return true;
@@ -2545,17 +2371,8 @@ void Emulator::ReportGuestCrash(const std::string& crash_msg) {
   }
   FlushLog();
 
-  // Only pause the entire emulator if debugging is enabled. After the dump,
-  // since Pause() can block (e.g. waiting on the GPU/audio systems).
-  if (cvars::debug) {
-    Pause();
-  }
-
-  std::string crash_dlg = fmt::format(
-      "The guest has crashed.\n\n"
-      "Kiwi360 has now paused itself.\n\n"
-      "{}",
-      crash_msg);
+  std::string crash_dlg =
+      fmt::format("The guest has crashed.\n\n{}", crash_msg);
   // Kiwi360: the frontend shows its own crash report.
   if (xe::ui::kiwi_ui::ShowCrash("guest", crash_msg)) {
     return;
@@ -2574,19 +2391,17 @@ void Emulator::WaitUntilExit() {
     if (main_thread_) {
       // Use wait_handle() rather than thread(): a fiber-backed main thread has
       // no host thread, only an exit event.
-      xe::threading::Wait(main_thread_->wait_handle(), false);
+      xe::threading::Wait(main_thread_->wait_handle());
     }
 
-    if (restoring_) {
-      restore_fence_.Wait();
-    } else if (relaunching_) {
+    if (relaunching_) {
       // RelaunchTitle is running on another thread - wait for it to finish
       // and set the new main_thread_, then loop back to wait on it.
       while (relaunching_) {
         xe::threading::Sleep(std::chrono::milliseconds(10));
       }
     } else {
-      // Not restoring/relaunching and the thread exited. We're finished.
+      // Not relaunching and the thread exited. We're finished.
       break;
     }
   }
@@ -2701,7 +2516,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
     PrepareSystemTitle();
   }
 
-  // Drops only the launch suspend, so a debugger break still holds.
+  // Drops the launch suspend.
   if (!boot_animation || !PlayBootAnimation()) {
     main_thread_->Resume();
   }

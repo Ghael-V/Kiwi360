@@ -55,6 +55,10 @@ namespace hid {
 class InputDriver;
 class InputSystem;
 }  // namespace hid
+namespace kernel::xam {
+class LiveFriends;
+struct LiveParty;
+}  // namespace kernel::xam
 namespace ui {
 class ImGuiDrawer;
 class Window;
@@ -63,7 +67,6 @@ class Window;
 
 namespace xe {
 
-constexpr fourcc_t kEmulatorSaveSignature = make_fourcc("XSAV");
 static constexpr std::string_view kDefaultGameSymbolicLink = "GAME:";
 static constexpr std::string_view kDefaultPartitionSymbolicLink = "D:";
 static constexpr std::string_view kDefaultUpdateSymbolicLink = "UPDATE:";
@@ -258,6 +261,9 @@ class Emulator {
   kernel::util::GameInfoDatabase* game_info_database() const {
     return game_info_database_.get();
   }
+
+  // Everyone seen on the LAN, kept across titles.
+  kernel::xam::LiveFriends* live_friends() const { return live_friends_.get(); }
   // Bare-essentials init: memory, cpu, vfs, kernel state, input system shell.
   // Stores the subsystem factories but does not create graphics/audio or
   // attach input drivers — call SetupSubsystems for that, after any per-game
@@ -459,12 +465,6 @@ class Emulator {
   X_STATUS InstallContentPackage(const std::filesystem::path& path,
                                  ContentInstallEntry& installation_info);
 
-  void Pause();
-  void Resume();
-  bool is_paused() const { return paused_; }
-  bool SaveToFile(const std::filesystem::path& path);
-  bool RestoreFromFile(const std::filesystem::path& path);
-
   // Full in-process relaunch: terminates threads, Shutdown(), Setup(),
   // then launches with new params. Must be called from a non-guest thread.
   // keep_xbox_game leaves an original Xbox game in the drive for the XeFu
@@ -476,9 +476,7 @@ class Emulator {
                      const std::string& package_path = {});
 
   // Whether a title launch replaces the running title in-process rather than
-  // in a new process. Outside Windows only with the guest scheduler: a guest
-  // thread on its own host thread stops there through pthread_cancel, which
-  // can leave a lock it holds taken for good, while a fiber stops parked.
+  // in a new process.
   static bool CanRelaunchInProcess();
 
   // Stops the current title and returns the kernel to a fresh, idle state
@@ -584,6 +582,11 @@ class Emulator {
   xe::Delegate<> on_title_name_change;
   // A user signed in or out, or moved between signed in locally and to Live.
   xe::Delegate<> on_signin_changed;
+  // The running title's Live connection came up or went down.
+  xe::Delegate<> on_live_connection_changed;
+  // The Live session local users are in as a party, null for none, each time
+  // their presence changes.
+  xe::Delegate<const kernel::xam::LiveParty*> on_live_party;
   xe::Delegate<> on_terminate;
   xe::Delegate<> on_exit;
 
@@ -638,7 +641,7 @@ class Emulator {
   static void SetPersistentEmulatorFlags(uint64_t new_flags);
   static bool ExceptionCallbackThunk(Exception* ex, void* data);
   bool ExceptionCallback(Exception* ex);
-  // Logs a guest crash dump and tells the user, pausing first with --debug.
+  // Logs a guest crash dump and tells the user.
   void ReportGuestCrash(const std::string& crash_msg);
 
   std::string RemountAndResolveLaunchPath(const std::string& launch_path);
@@ -727,9 +730,8 @@ class Emulator {
   std::optional<uint32_t> title_id_;  // Currently running title ID
   uint8_t current_disc_number_ = 0;
   std::unique_ptr<kernel::util::GameInfoDatabase> game_info_database_;
+  std::unique_ptr<kernel::xam::LiveFriends> live_friends_;
 
-  bool paused_;
-  bool restoring_;
   std::atomic<bool> relaunching_{false};
   bool boot_animation_requested_ = false;
   // Held across a launch and a whole relaunch so title teardown waits for a
@@ -738,7 +740,6 @@ class Emulator {
   // Relaunch requests so far, to drop one a newer request replaced while it
   // waited for the lock.
   std::atomic<uint64_t> relaunch_requests_{0};
-  threading::Fence restore_fence_;  // Fired on restore finish.
 
   // Persisted across Shutdown/Setup for relaunch.
   bool require_cpu_backend_ = false;

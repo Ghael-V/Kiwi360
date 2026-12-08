@@ -653,8 +653,8 @@ static void StartTitle(XamModule::LoaderData& loader_data,
                               std::move(new_data), true, package_path);
     }).detach();
 
-    // Stop running guest code; RelaunchTitle terminates us. Suspend can
-    // return on POSIX, so park rather than fall through to spawn.
+    // Stop running guest code; RelaunchTitle terminates us. Suspend returns
+    // if the thread is resumed, so park rather than fall through to spawn.
     current_thread->Suspend(nullptr);
     // SpinYield parks a fiber, a host sleep would stall its dispatch thread.
     while (true) {
@@ -1163,7 +1163,7 @@ uint32_t XamAllocImpl(uint32_t flags, uint32_t size,
   uint32_t ptr = kernel_state()->memory()->SystemHeapAlloc(size);
   *out_ptr = ptr;
 
-  return X_ERROR_SUCCESS;
+  return ptr ? X_ERROR_SUCCESS : 0x8007000E;
 }
 
 dword_result_t XamAlloc_entry(dword_t flags, dword_t size, lpdword_t out_ptr) {
