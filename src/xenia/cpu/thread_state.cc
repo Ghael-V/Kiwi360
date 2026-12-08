@@ -25,6 +25,22 @@ thread_local ThreadState* thread_state_ = nullptr;
 
 static void* AllocateContext() {
   size_t granularity = xe::memory::allocation_granularity();
+#if XE_ARCH_ARM64
+  // Kiwi360: the A64 backend only needs the page before the context (its
+  // backend data), not the 0xE0000000 low bits the x64 backend tests. The
+  // fixed addresses below start at 256 GB, and Android kernels give a 39-bit
+  // (512 GB) address space, so only a few dozen contexts fit there: titles
+  // creating more guest threads aborted at boot.
+  {
+    void* p = memory::AllocFixed(nullptr, granularity + sizeof(ppc::PPCContext),
+                                 memory::AllocationType::kReserveCommit,
+                                 memory::PageAccess::kReadWrite);
+    if (p) {
+      return reinterpret_cast<char*>(p) + granularity;
+    }
+    xe::FatalError("Unable to allocate PPC thread context memory.");
+  }
+#endif
   for (unsigned pos32 = 0x40; pos32 < 8192; ++pos32) {
     /*
         we want our register which points to the context to have 0xE0000000 in
