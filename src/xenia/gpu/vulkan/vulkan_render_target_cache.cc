@@ -5099,19 +5099,64 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
   // stay an absolute byte offset, which is what the shader adds to the tiled
   // address.
   VkDescriptorSet descriptor_set_dest = VK_NULL_HANDLE;
+  // What the shader adds to the tiled address, relative to the binding.
+  uint32_t native_dest_base = copy_shader_constants.dest_base;
   if (!copy_dest_scaled) {
     descriptor_set_dest =
         texture_cache.shared_memory_persistent_descriptor_set();
     if (descriptor_set_dest == VK_NULL_HANDLE) {
-      static bool no_persistent_dest_logged = false;
-      if (!no_persistent_dest_logged) {
-        no_persistent_dest_logged = true;
-        XELOGW(
-            "VulkanRenderTargetCache: No persistent shared memory descriptor "
-            "set (maxStorageBufferRange below the shared memory size) - every "
-            "resolve will take the EDRAM round trip");
+      // Kiwi360: drivers with a maxStorageBufferRange below the shared memory
+      // size (128 MB on some Turnip builds) can't bind it whole. Bind a window
+      // from the destination base instead, like the scaled destination, rather
+      // than taking the EDRAM round trip on every resolve.
+      const ui::vulkan::VulkanDevice* const vulkan_device =
+          command_processor_.GetVulkanDevice();
+      const ui::vulkan::VulkanDevice::Properties& device_properties =
+          vulkan_device->properties();
+      const uint64_t alignment = std::max<uint64_t>(
+          1, device_properties.minStorageBufferOffsetAlignment);
+      const uint64_t window_start =
+          native_dest_base - native_dest_base % alignment;
+      const uint64_t window_end =
+          uint64_t(resolve_info.copy_dest_extent_start) +
+          resolve_info.copy_dest_extent_length;
+      if (window_end <= window_start ||
+          window_end - window_start > device_properties.maxStorageBufferRange) {
+        return false;
       }
-      return false;
+      descriptor_set_dest =
+          command_processor_.AllocateSingleTransientDescriptor(
+              VulkanCommandProcessor::SingleTransientDescriptorLayout::
+                  kStorageBuffer);
+      if (descriptor_set_dest == VK_NULL_HANDLE) {
+        return false;
+      }
+      VkDescriptorBufferInfo window_buffer_info;
+      window_buffer_info.buffer = shared_memory.buffer();
+      window_buffer_info.offset = window_start;
+      window_buffer_info.range = window_end - window_start;
+      VkWriteDescriptorSet window_write;
+      window_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      window_write.pNext = nullptr;
+      window_write.dstSet = descriptor_set_dest;
+      window_write.dstBinding = 0;
+      window_write.dstArrayElement = 0;
+      window_write.descriptorCount = 1;
+      window_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+      window_write.pImageInfo = nullptr;
+      window_write.pBufferInfo = &window_buffer_info;
+      window_write.pTexelBufferView = nullptr;
+      vulkan_device->functions().vkUpdateDescriptorSets(
+          vulkan_device->device(), 1, &window_write, 0, nullptr);
+      native_dest_base -= uint32_t(window_start);
+      static bool window_logged = false;
+      if (!window_logged) {
+        window_logged = true;
+        XELOGI(
+            "Kiwi360: direct resolves bind a window of shared memory "
+            "(maxStorageBufferRange {} MB)",
+            device_properties.maxStorageBufferRange >> 20);
+      }
     }
   }
 
@@ -5256,7 +5301,7 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
           copy_shader_constants.dest_relative.dest_coordinate_info.packed;
   // The scaled destination's binding already starts at the base.
   resolve_push_constants[kEdramDumpShaderPushConstantResolveDestBase] =
-      copy_dest_scaled ? 0 : copy_shader_constants.dest_base;
+      copy_dest_scaled ? 0 : native_dest_base;
   resolve_push_constants[kEdramDumpShaderPushConstantResolveHeightDiv8] =
       resolve_info.height_div_8;
 

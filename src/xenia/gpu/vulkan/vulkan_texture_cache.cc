@@ -33,6 +33,11 @@ DECLARE_bool(tiled_shared_memory);
 
 // Kiwi360 measurement switch: on Adreno every recorded image-to-image copy
 // allocates kgsl memory, so A/B the compute blit against the buffer copy.
+DEFINE_bool(kiwi_debug_no_persistent_shared_memory, false,
+            "Debug: don't bind the whole shared memory persistently, as on "
+            "drivers whose maxStorageBufferRange is below its size, to test "
+            "the per-range descriptor paths.",
+            "Kiwi360");
 DEFINE_bool(kiwi_debug_base_level_only, false,
             "Debug: sample only the base level of every texture, to tell "
             "mipmap problems apart.",
@@ -2886,7 +2891,8 @@ bool VulkanTextureCache::Initialize() {
   // on Direct3D
   // 12. When the buffer doesn't fit, the per-load sub-range descriptors are
   // used.
-  if (device_properties.maxStorageBufferRange >= SharedMemory::kBufferSize) {
+  if (device_properties.maxStorageBufferRange >= SharedMemory::kBufferSize &&
+      !cvars::kiwi_debug_no_persistent_shared_memory) {
     VkDescriptorPoolSize shared_memory_persistent_pool_size;
     shared_memory_persistent_pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     shared_memory_persistent_pool_size.descriptorCount = 1;
