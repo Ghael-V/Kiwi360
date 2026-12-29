@@ -8,8 +8,10 @@
  */
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,17 +31,32 @@ using namespace std::chrono_literals;
 struct Heard {
   std::mutex mutex;
   std::vector<Event> events;
+  // Who sent something.
+  std::multiset<std::string, std::less<>> senders;
   std::vector<std::string> ends;
+  std::vector<std::string> closes;
 
   RelayPool::Handlers Handlers() {
-    return {[this](const Event& event) {
-              std::lock_guard lock(mutex);
-              events.push_back(event);
-            },
-            [this](std::string_view relay) {
-              std::lock_guard lock(mutex);
-              ends.emplace_back(relay);
-            }};
+    return {.event =
+                [this](const Event& event) {
+                  std::lock_guard lock(mutex);
+                  events.push_back(event);
+                },
+            .sent =
+                [this](std::string_view relay, const Event&) {
+                  std::lock_guard lock(mutex);
+                  senders.emplace(relay);
+                },
+            .end_of_stored =
+                [this](std::string_view relay) {
+                  std::lock_guard lock(mutex);
+                  ends.emplace_back(relay);
+                },
+            .closed =
+                [this](std::string_view relay) {
+                  std::lock_guard lock(mutex);
+                  closes.emplace_back(relay);
+                }};
   }
   size_t event_count() {
     std::lock_guard lock(mutex);
@@ -48,6 +65,10 @@ struct Heard {
   size_t end_count() {
     std::lock_guard lock(mutex);
     return ends.size();
+  }
+  size_t close_count() {
+    std::lock_guard lock(mutex);
+    return closes.size();
   }
 };
 
@@ -102,6 +123,8 @@ TEST_CASE("Events reach subscribers once through every relay", "[nostr]") {
   CHECK(heard.event_count() == 1);
   std::lock_guard lock(heard.mutex);
   CHECK(heard.events[0] == offer);
+  CHECK(heard.senders.count(first.url()) == 1);
+  CHECK(heard.senders.count(second.url()) == 1);
 }
 
 TEST_CASE("Events that don't match or verify are dropped", "[nostr]") {
@@ -126,6 +149,28 @@ TEST_CASE("Events that don't match or verify are dropped", "[nostr]") {
   }
   // The same event again.
   relay.SendToSubscriptions(json(good));
+  REQUIRE(WaitFor([&] { return heard.event_count() == 1; }));
+  std::this_thread::sleep_for(100ms);
+  CHECK(heard.event_count() == 1);
+  std::lock_guard lock(heard.mutex);
+  CHECK(heard.events[0] == good);
+  // Only what matches, but whether it verifies or not.
+  CHECK(heard.senders.size() == 3);
+}
+
+TEST_CASE("Events by authors a filter doesn't name are dropped", "[nostr]") {
+  FakeRelay relay;
+  RelayPool pool({relay.url()}, Fast());
+  const auto mine = Keys::Generate();
+  Filter filter = RoomFilter("room");
+  filter.authors = {mine.public_key()};
+  Heard heard;
+  pool.Subscribe({filter}, heard.Handlers());
+  REQUIRE(WaitFor([&] { return heard.end_count() == 1; }));
+  const Event other = Signed(Keys::Generate(), kKind, "room", "other");
+  const Event good = Signed(mine, kKind, "room", "good");
+  relay.SendToSubscriptions(EventJson(other));
+  relay.SendToSubscriptions(EventJson(good));
   REQUIRE(WaitFor([&] { return heard.event_count() == 1; }));
   std::this_thread::sleep_for(100ms);
   CHECK(heard.event_count() == 1);
@@ -166,6 +211,66 @@ TEST_CASE("Subscriptions come back after a reconnect", "[nostr]") {
 
   host.Publish(Signed(Keys::Generate(), kKind, "room", "after"));
   REQUIRE(WaitFor([&] { return heard.event_count() == 1; }));
+}
+
+TEST_CASE("Subscriptions a relay closes come back", "[nostr]") {
+  FakeRelay relay;
+  RelayPool pool({relay.url()}, Fast());
+  Heard heard;
+  pool.Subscribe({RoomFilter("room")}, heard.Handlers());
+  REQUIRE(WaitFor([&] { return heard.end_count() == 1; }));
+
+  relay.Refuse("rate-limited: slow down");
+  REQUIRE(WaitFor([&] { return relay.requests().size() >= 4; }));
+  CHECK(heard.close_count() >= 3);
+  // It didn't send all it has those times.
+  CHECK(heard.end_count() == 1);
+  relay.Allow();
+  const auto keys = Keys::Generate();
+  int published = 0;
+  REQUIRE(WaitFor([&] {
+    pool.Publish(Signed(keys, kKind, "room", std::to_string(published++)));
+    std::this_thread::sleep_for(20ms);
+    return heard.event_count() > 0;
+  }));
+  CHECK(relay.accepted() == 1);
+  const size_t requests = relay.requests().size();
+  std::this_thread::sleep_for(200ms);
+  CHECK(relay.requests().size() == requests);
+}
+
+TEST_CASE("Subscriptions a relay blocks wait for the next connection",
+          "[nostr]") {
+  FakeRelay relay;
+  relay.Refuse("auth-required: log in first");
+  RelayPool pool({relay.url()}, Fast());
+  Heard heard;
+  pool.Subscribe({RoomFilter("room")}, heard.Handlers());
+  REQUIRE(WaitFor([&] { return relay.requests().size() == 1; }));
+  std::this_thread::sleep_for(200ms);
+  CHECK(relay.requests().size() == 1);
+  CHECK(heard.close_count() == 1);
+  CHECK(heard.end_count() == 0);
+
+  relay.Allow();
+  relay.DropConnections();
+  REQUIRE(WaitFor([&] { return relay.requests().size() == 2; }));
+  REQUIRE(WaitFor([&] { return heard.end_count() == 1; }));
+}
+
+TEST_CASE("A closed subscription doesn't come back once it's gone", "[nostr]") {
+  FakeRelay relay;
+  RelayPool::Timing timing = Fast();
+  timing.first_retry = 100ms;
+  RelayPool pool({relay.url()}, timing);
+  Heard heard;
+  const auto id = pool.Subscribe({RoomFilter("room")}, heard.Handlers());
+  REQUIRE(WaitFor([&] { return heard.end_count() == 1; }));
+  relay.Refuse("error: restarting");
+  std::this_thread::sleep_for(30ms);
+  pool.Unsubscribe(id);
+  std::this_thread::sleep_for(250ms);
+  CHECK(relay.requests().size() == 1);
 }
 
 TEST_CASE("A kind a relay blocks isn't sent to it again", "[nostr]") {
@@ -247,6 +352,48 @@ TEST_CASE("A relay that goes silent is reconnected", "[nostr]") {
   REQUIRE(WaitFor([&] { return relay.accepted() >= 2; }));
 }
 
+TEST_CASE("Relays are out of reach once connecting fails", "[nostr]") {
+  CHECK(RelayPool({}, Fast()).reachable() == 0);
+
+  FakeRelay relay(false);
+  std::string closed;
+  {
+    closed = FakeRelay().url();
+  }
+  RelayPool pool({relay.url(), closed}, Fast());
+  // The other is still connecting.
+  REQUIRE(WaitFor([&] { return pool.reachable() == 1; }));
+  relay.Answer();
+  REQUIRE(WaitFor([&] { return pool.connected() == 1; }));
+  CHECK(pool.reachable() == 1);
+  // It's tried again before it counts as out of reach.
+  relay.DropConnections();
+  REQUIRE(WaitFor([&] { return relay.accepted() == 2; }));
+  CHECK(pool.reachable() == 1);
+}
+
+TEST_CASE("Relays are tried again once one is back in reach", "[nostr]") {
+  uint16_t port;
+  {
+    port = FakeRelay().port();
+  }
+  FakeRelay slow(false);
+  RelayPool::Timing timing;
+  timing.connect_timeout = 150ms;
+  timing.first_retry = 100ms;
+  RelayPool pool({"ws://127.0.0.1:" + std::to_string(port), slow.url()},
+                 timing);
+  // It's tried at 0, 0.1, 0.3, 0.7 and 1.5 s, the slow one at 0, 0.25, 0.6,
+  // 1.15 and 2.1 s.
+  std::this_thread::sleep_for(1350ms);
+  CHECK(pool.reachable() == 0);
+  FakeRelay relay(true, port);
+  slow.Answer();
+  REQUIRE(WaitFor([&] { return pool.connected(); }));
+  CHECK(WaitFor([&] { return pool.connected() == 2; }, 300ms));
+  CHECK(pool.reachable() == 2);
+}
+
 TEST_CASE("Relay URLs that don't parse are left out", "[nostr]") {
   FakeRelay relay;
   RelayPool pool({"https://nos.lol", relay.url()}, Fast());
@@ -284,9 +431,11 @@ TEST_CASE("Flushing waits for the relays to answer", "[nostr]") {
   CHECK(std::chrono::steady_clock::now() - started < 500ms);
 }
 
-TEST_CASE("Relay lists split on spaces and commas", "[nostr]") {
+TEST_CASE("Relay lists split on commas", "[nostr]") {
   CHECK(SplitRelayList(" wss://a, wss://b,,wss://c  ") ==
         std::vector<std::string>{"wss://a", "wss://b", "wss://c"});
+  CHECK(SplitRelayList("wss://a wss://b") ==
+        std::vector<std::string>{"wss://a wss://b"});
   CHECK(SplitRelayList(" , ").empty());
 }
 

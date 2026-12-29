@@ -24,6 +24,8 @@
 #include <thread>
 #include <vector>
 
+#include <asio.hpp>
+
 #include "xenia/net/testing/test_lan.h"
 #include "xenia/net/xnet.h"
 #include "xenia/net/xnet_tcp.h"
@@ -762,6 +764,149 @@ TEST_CASE("XNet unmaps a peer that never connected", "[net][xnet]") {
   CHECK(pair.a->Reverse(address, peer, id) == kWsaInvalid);
   CHECK(pair.a->peers().empty());
   CHECK(pair.a->Unmap(address) == kWsaInvalid);
+}
+
+TEST_CASE("XNet maps title servers apart from peers", "[net][xnet]") {
+  Pair pair;
+  uint32_t peer;
+  REQUIRE(pair.a->Map(pair.b->identity(), pair.id, peer) == 0);
+  uint32_t server;
+  REQUIRE(pair.a->MapServer(0x0A000005, 1, server) == 0);
+  CHECK(server != peer);
+  CHECK(pair.a->Server(server) == 0x0A000005u);
+  CHECK_FALSE(pair.a->Server(peer));
+  // The same server and service map to the same address. A different service
+  // gets a new one.
+  uint32_t again;
+  REQUIRE(pair.a->MapServer(0x0A000005, 1, again) == 0);
+  CHECK(again == server);
+  REQUIRE(pair.a->MapServer(0x0A000005, 2, again) == 0);
+  CHECK(again != server);
+  CHECK(pair.a->MapServer(0, 1, again) == kWsaInvalid);
+  CHECK(pair.a->MapServer(0xFFFFFFFF, 1, again) == kWsaInvalid);
+  // A server has no XNADDR.
+  Address address;
+  KeyId id;
+  CHECK(pair.a->Reverse(server, address, id) == kWsaInvalid);
+  REQUIRE(pair.a->Unmap(server) == 0);
+  CHECK_FALSE(pair.a->Server(server));
+  CHECK(pair.a->Unmap(server) == kWsaInvalid);
+  CHECK(pair.a->Reverse(peer, address, id) == 0);
+}
+
+TEST_CASE("XNet drops title servers on cleanup", "[net][xnet]") {
+  Pair pair;
+  uint32_t server;
+  REQUIRE(pair.a->MapServer(0x0A000005, 1, server) == 0);
+  pair.a->Reset();
+  CHECK_FALSE(pair.a->Server(server));
+}
+
+TEST_CASE("XNet connects title servers at once", "[net][xnet]") {
+  Pair pair;
+  uint32_t server;
+  REQUIRE(pair.a->MapServer(0x0A000005, 1, server) == 0);
+  // Title servers have no gateway so there is nothing to wait for.
+  CHECK(pair.a->Connect(server) == 0);
+  CHECK(pair.a->ConnectStatus(server) == 2);
+  REQUIRE(pair.a->Unmap(server) == 0);
+  CHECK(pair.a->Connect(server) == kWsaInvalid);
+  CHECK(pair.a->ConnectStatus(server) == 3);
+}
+
+TEST_CASE("XNet carries datagrams to and from title servers", "[net][xnet]") {
+  Pair pair;
+  asio::io_context io;
+  const auto loopback = asio::ip::address_v4::loopback();
+  asio::ip::udp::socket title_server(io, {loopback, 0});
+  const uint16_t server_port = title_server.local_endpoint().port();
+  uint32_t server;
+  REQUIRE(pair.a->MapServer(loopback.to_uint(), 1, server) == 0);
+  auto port = Bind(*pair.a, 1001, false);
+  REQUIRE(port);
+
+  const std::vector<uint8_t> data{0, 1, 2, 3, 4, 5, 6};
+  uint32_t error = 0;
+  REQUIRE(port->Send({server, server_port}, data, error) ==
+          static_cast<int>(data.size()));
+  REQUIRE(WaitFor([&] { return title_server.available() > 0; }));
+  std::array<uint8_t, 32> buffer{};
+  asio::ip::udp::endpoint console;
+  const size_t arrived =
+      title_server.receive_from(asio::buffer(buffer), console);
+  CHECK(std::vector<uint8_t>(buffer.begin(), buffer.begin() + arrived) == data);
+
+  // Datagrams from a server that never received one from the port are dropped.
+  asio::ip::udp::socket stranger(io, {loopback, 0});
+  stranger.send_to(asio::buffer(data), console);
+  const std::vector<uint8_t> reply{9, 8, 7};
+  title_server.send_to(asio::buffer(reply), console);
+  Endpoint source;
+  REQUIRE(port->Receive(buffer, false, source, 5000, error) ==
+          static_cast<int>(reply.size()));
+  CHECK(source == Endpoint{server, server_port});
+  CHECK(std::vector<uint8_t>(buffer.begin(), buffer.begin() + reply.size()) ==
+        reply);
+  CHECK(port->Receive(buffer, false, source, 100, error) == -1);
+  CHECK(error == kWsaTimedOut);
+}
+
+TEST_CASE("XNet serves title servers in-process", "[net][xnet]") {
+  struct Echo final : TitleServer {
+    std::string_view name() const override { return "Echo"; }
+    void Receive(const std::shared_ptr<Client>& client, uint16_t port,
+                 std::span<const uint8_t> datagram) override {
+      clients.push_back(client);
+      client->Send(port, datagram);
+    }
+    std::vector<std::shared_ptr<Client>> clients;
+  };
+  Pair pair;
+  auto echo = std::make_shared<Echo>();
+  // TEST-NET-1, which nothing leaves the process for.
+  constexpr uint32_t kServer = 0xC0000201;
+  pair.a->ServeTitle(kServer, echo);
+  uint32_t server;
+  REQUIRE(pair.a->MapServer(kServer, 1, server) == 0);
+  CHECK(pair.a->Serves(kServer));
+  CHECK(!pair.a->Serves(kServer + 1));
+  // So streams don't leave for its address on the internet.
+  CHECK(!pair.a->Server(server));
+  auto port = Bind(*pair.a, 1001, false);
+  auto other = Bind(*pair.a, 1002, false);
+  REQUIRE(port);
+  REQUIRE(other);
+
+  const std::vector<uint8_t> data{0, 1, 2, 3};
+  const int size = static_cast<int>(data.size());
+  uint32_t error = 0;
+  REQUIRE(port->Send({server, 1000}, data, error) == size);
+  std::array<uint8_t, 32> buffer{};
+  Endpoint source;
+  REQUIRE(port->Receive(buffer, false, source, 5000, error) == size);
+  CHECK(source == Endpoint{server, 1000});
+  CHECK(std::vector<uint8_t>(buffer.begin(), buffer.begin() + size) == data);
+
+  // Each socket is one client of the server.
+  REQUIRE(port->Send({server, 1000}, data, error) == size);
+  REQUIRE(other->Send({server, 1000}, data, error) == size);
+  REQUIRE(echo->clients.size() == 3);
+  CHECK(echo->clients[1] == echo->clients[0]);
+  CHECK(echo->clients[2] != echo->clients[0]);
+  CHECK(other->Receive(buffer, false, source, 5000, error) == size);
+
+  // A closed socket's client sends nowhere.
+  port->Close();
+  port.reset();
+  echo->clients[0]->Send(1000, data);
+  CHECK(other->Receive(buffer, false, source, 100, error) == -1);
+  CHECK(error == kWsaTimedOut);
+
+  // Nor does the server outlive XNet, whatever sockets are left.
+  const std::weak_ptr<Echo> served = echo;
+  echo.reset();
+  pair.a.reset();
+  CHECK(served.expired());
 }
 
 TEST_CASE("XNet reports addresses it has not mapped as lost", "[net][xnet]") {
@@ -1674,6 +1819,90 @@ TEST_CASE("XNet stream ports are their own", "[net][xnet][tcp]") {
   CHECK(second->Listen(1) == kWsaInvalid);
   first->Close(false);
   CHECK(second->Bind(1003) == 0);
+}
+
+TEST_CASE("XNet streams share a port they may reuse", "[net][xnet][tcp]") {
+  Pair pair;
+  auto holder = Stream(*pair.a);
+  REQUIRE(holder->Bind(1003) == 0);
+  // Only the stream being bound needs SO_REUSEADDR.
+  auto reusing = Stream(*pair.a);
+  CHECK(reusing->Bind(1003, PortSharing::kReuse) == 0);
+  CHECK(reusing->port() == 1003);
+  auto plain = Stream(*pair.a);
+  CHECK(plain->Bind(1003) == kWsaAddressInUse);
+  auto exclusive = Stream(*pair.a);
+  CHECK(exclusive->Bind(1003, PortSharing::kExclusive) == kWsaAddressInUse);
+  // The port stays taken until every holder is closed.
+  holder->Close(false);
+  CHECK(exclusive->Bind(1003, PortSharing::kExclusive) == kWsaAddressInUse);
+  reusing->Close(false);
+  REQUIRE(exclusive->Bind(1003, PortSharing::kExclusive) == 0);
+  CHECK(plain->Bind(1003, PortSharing::kReuse) == kWsaAddressInUse);
+}
+
+TEST_CASE("XNet streams sharing a port answer in the order they were created",
+          "[net][xnet][tcp]") {
+  Pair pair;
+  auto first = Stream(*pair.b);
+  auto second = Stream(*pair.b);
+  REQUIRE(second->Bind(1003, PortSharing::kReuse) == 0);
+  REQUIRE(first->Bind(1003, PortSharing::kReuse) == 0);
+  REQUIRE(second->Listen(5) == 0);
+  uint32_t host;
+  REQUIRE(pair.a->Map(pair.b->identity(), pair.id, host) == 0);
+  // The second doesn't stand in for the first before it listens.
+  auto early = Stream(*pair.a);
+  CHECK(early->Connect({host, 1003}, kWait) == kWsaConnectionRefused);
+  REQUIRE(first->Listen(5) == 0);
+  auto client = Stream(*pair.a);
+  REQUIRE(client->Connect({host, 1003}, kWait) == 0);
+  Endpoint source;
+  uint32_t error = 0;
+  CHECK_FALSE(second->Accept(source, 0, error));
+  CHECK(error == kWsaWouldBlock);
+  auto accepted = first->Accept(source, kWait, error);
+  REQUIRE(accepted);
+  CHECK(source.port == client->port());
+  first->Close(false);
+  auto next = Stream(*pair.a);
+  REQUIRE(next->Connect({host, 1003}, kWait) == 0);
+  CHECK(second->Accept(source, kWait, error));
+  CHECK(source.port == next->port());
+}
+
+TEST_CASE("XNet streams connect from a port another one listens on",
+          "[net][xnet][tcp]") {
+  Pair pair;
+  // Both consoles use one port for everything.
+  auto client = Stream(*pair.a);
+  REQUIRE(client->Bind(1003, PortSharing::kReuse) == 0);
+  auto listener = Stream(*pair.a);
+  REQUIRE(listener->Bind(1003, PortSharing::kReuse) == 0);
+  REQUIRE(listener->Listen(5) == 0);
+  auto host_listener = Listen(*pair.b, 1003);
+  uint32_t host, guest;
+  REQUIRE(pair.a->Map(pair.b->identity(), pair.id, host) == 0);
+  REQUIRE(pair.b->Map(pair.a->identity(), pair.id, guest) == 0);
+  REQUIRE(client->Connect({host, 1003}, kWait) == 0);
+  Endpoint source;
+  uint32_t error = 0;
+  auto accepted = host_listener->Accept(source, kWait, error);
+  REQUIRE(accepted);
+  CHECK(source == Endpoint{guest, 1003});
+  // One connection for each pair of ports.
+  auto again = Stream(*pair.a);
+  REQUIRE(again->Bind(1003, PortSharing::kReuse) == 0);
+  CHECK(again->Connect({host, 1003}, kWait) == kWsaAddressInUse);
+  const auto data = Pattern(5000, 1);
+  REQUIRE(SendAll(*client, data));
+  CHECK(ReceiveAll(*accepted, data.size()) == data);
+  // The connected stream doesn't keep the listener from being reached.
+  auto other = Stream(*pair.b);
+  REQUIRE(other->Connect({guest, 1003}, kWait) == 0);
+  auto reached = listener->Accept(source, kWait, error);
+  REQUIRE(reached);
+  CHECK(source.port == other->port());
 }
 
 TEST_CASE("XNet streams wake calls when closed or the LAN goes away",

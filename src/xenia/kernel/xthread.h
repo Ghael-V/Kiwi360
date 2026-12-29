@@ -693,6 +693,18 @@ class XThread : public XObject, public cpu::Thread {
     cooperative_wait_object_.store(object, std::memory_order_release);
   }
 
+  // The objects this thread is queued on as a cooperative waiter, an array in
+  // its waiting frame, and the one whose signal ended the wait. Guarded by the
+  // global critical region.
+  struct CooperativeWaitQueues {
+    XObject* const* objects = nullptr;
+    uint32_t count = 0;
+    XObject* signaled_by = nullptr;
+  };
+  CooperativeWaitQueues& cooperative_wait_queues() {
+    return cooperative_wait_queues_;
+  }
+
   // Intrusive scheduler links, owned exclusively by GuestScheduler and only
   // touched under its lock. Embedding them here keeps the queue operations
   // allocation-free. A thread is in at most one of the ready or blocked lists.
@@ -785,6 +797,8 @@ class XThread : public XObject, public cpu::Thread {
   bool AllocateStack(uint32_t size);
   void FreeStack();
   void InitializeGuestObject();
+  uint32_t process_address() const;
+  void ReleaseThreadId();
 
   void DeliverAPCs();
   void RundownAPCs();
@@ -840,9 +854,11 @@ class XThread : public XObject, public cpu::Thread {
   SchedulerLinks scheduler_links_;
   // Set by the first ReclaimExited so both terminal paths reclaim once.
   std::atomic<bool> self_reference_dropped_{false};
+  std::atomic<bool> thread_id_released_{false};
   std::atomic<uint32_t> posted_io_{0};
   // Owned by XObject::Enter/LeaveCooperativeWait.
   std::atomic<XObject*> cooperative_wait_object_{nullptr};
+  CooperativeWaitQueues cooperative_wait_queues_;
   // Signaled when a fiber-backed thread exits, so waits on the thread object
   // resolve (the host thread handle that normally serves this role is absent).
   std::unique_ptr<xe::threading::Event> fiber_exit_event_;

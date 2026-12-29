@@ -22,6 +22,7 @@
 
 #include "xenia/app/emulator_window.h"
 #include "xenia/base/cvar.h"
+#include "xenia/base/logging.h"
 #include "xenia/base/platform.h"
 #include "xenia/base/system.h"
 #include "xenia/config.h"
@@ -76,16 +77,11 @@ std::string ScaleName(const std::string& x, const std::string& y) {
 
 const std::string& VrrCvarName(const std::string& gpu) {
   static const std::string kVulkan = "vulkan_allow_present_mode_immediate";
-  static const std::string kD3d12 =
-      "d3d12_allow_variable_refresh_rate_and_tearing";
   static const std::string kMetal = "metal_allow_tearing";
-  if (gpu == "vulkan") {
-    return kVulkan;
-  }
   if (gpu == "metal") {
     return kMetal;
   }
-  return kD3d12;
+  return kVulkan;
 }
 
 }  // namespace
@@ -174,12 +170,6 @@ void QuickSettingsDialog::Build() {
     remember_label("gpu", gpu_label);
     add_form_row(grid, gpu_label, gpu);
 
-    auto* rt = add_combo(box, "render_target_path",
-                         find_options("render_target_path"));
-    auto* rt_label = add_label(box, _("Rendering:"));
-    remember_label("render_target_path", rt_label);
-    add_form_row(grid, rt_label, rt);
-
     auto* scale = new wxChoice(box, wxID_ANY);
     for (const auto& option : kResolutionScales) {
       if (option.x == 1 && option.y == 1) {
@@ -203,10 +193,7 @@ void QuickSettingsDialog::Build() {
     add_form_row(grid, scale_label, scale);
 
 #if XE_PLATFORM_MAC
-    // Metal and the null backend don't implement render target path
-    // selection or resolution scaling.
-    rt->Disable();
-    rt_label->Disable();
+    // Metal and the null backend don't implement resolution scaling.
     scale->Disable();
     scale_label->Disable();
 #endif
@@ -572,26 +559,13 @@ void QuickSettingsDialog::Save() {
     if (!var) {
       continue;
     }
-    if (name == "license_mask") {
-      try {
-        apply(var, toml::value(std::stoi(opt.pending_value)));
-      } catch (...) {
-      }
-    } else if (name == "fullscreen" || name == "present_letterbox" ||
-               name == "discord" || name == "offer_title_updates" ||
-               name == "use_mangohud" || name == "use_gamemode" ||
-               name == "use_metal_hud" || name == "use_rosetta") {
-      apply(var, toml::value(opt.pending_value == "true"));
-    } else if (ui::FindIntCvarEnumOptions(name)) {
-      // Dropdown int cvar: convert the selected option name to its id.
-      try {
-        apply(var, toml::value(static_cast<int64_t>(std::stoll(
-                       ui::DisplayNameToCvarValue(name, opt.pending_value)))));
-      } catch (...) {
-      }
-    } else {
-      apply(var, toml::value(opt.pending_value));
+    toml::table table;
+    if (!ui::InsertEditedValue(table, var, opt.pending_value)) {
+      XELOGE("QuickSettingsDialog: failed to parse {}: {}", name,
+             opt.pending_value);
+      continue;
     }
+    apply(var, *table.get(name));
   }
   config::SaveConfig();
   has_unsaved_changes_ = false;

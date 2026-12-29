@@ -102,20 +102,6 @@ SPDX-FileCopyrightText = "Copyright (c) 2014-2015, NVIDIA CORPORATION"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-# Apple's Metal shader converter headers (macOS builds only).
-path = "third_party/metal-shader-converter/**"
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright Apple Inc."
-SPDX-License-Identifier = "Apache-2.0"
-
-[[annotations]]
-# AMD's DXBC checksum with RSA's MD5 (Windows D3D12 builds only).
-path = "third_party/dxbc/**"
-precedence = "closest"
-SPDX-FileCopyrightText = "Copyright 2008-2016 (c), Advanced Micro Devices, Inc.; Copyright (C) 1990, RSA Data Security, Inc."
-SPDX-License-Identifier = "LicenseRef-AMD-DXBCChecksum AND RSA-MD"
-
-[[annotations]]
 # Patches to GNU binutils, used only to build the PowerPC test assembler on a
 # desktop; nothing of it is built into Kiwi360.
 path = "third_party/binutils/**"

@@ -111,7 +111,6 @@ class GraphicsSystem {
 
   void RequestFrameTrace();
   void BeginTracing();
-  void EndTracing();
   void RequestEndTracing();
   bool is_tracing_stream() const;
 
@@ -124,6 +123,12 @@ class GraphicsSystem {
     scaled_aspect_x_ = x;
     scaled_aspect_y_ = y;
   };
+
+  // CP_PERFMON_CNTL written, by the CPU or the command processor.
+  void WritePerfmonControl(uint32_t value);
+  // RBBM_PERFCOUNTER0/1_LOW/HI, counting the GPU's clocks while their select
+  // is 0 and the counters are on, else as written.
+  uint32_t ReadPerfCounter(uint32_t index);
 
   // Command processor thread, once per guest swap.
   void OnGuestSwap();
@@ -166,6 +171,13 @@ class GraphicsSystem {
   // 0 before the first vblank fires.
   std::atomic<uint64_t> last_vblank_guest_tick_{0};
   std::atomic<uint64_t> vblank_period_ticks_{0};
+
+  // The performance counters' clock: the clocks counted while stopped, or the
+  // guest tick they started counting at.
+  std::mutex perfmon_mutex_;
+  bool perfmon_counting_ = false;
+  uint64_t perfmon_clocks_ = 0;
+  uint64_t perfmon_start_tick_ = 0;
 
   RegisterFile* register_file_;
   std::unique_ptr<CommandProcessor> command_processor_;

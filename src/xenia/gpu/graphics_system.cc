@@ -10,6 +10,7 @@
 #include "xenia/gpu/graphics_system.h"
 
 #include <charconv>
+#include <new>
 
 #include "xenia/base/clock.h"
 #include "xenia/base/logging.h"
@@ -79,9 +80,10 @@ __declspec(dllexport) uint32_t AmdPowerXpressRequestHighPerformance = 1;
 #endif  // XE_PLATFORM_WIN32
 
 GraphicsSystem::GraphicsSystem() : frame_limiter_worker_running_(false) {
-  register_file_ = reinterpret_cast<RegisterFile*>(memory::AllocFixed(
+  // Constructed in place, so the registers start at their reset values.
+  register_file_ = new (memory::AllocFixed(
       nullptr, sizeof(RegisterFile), memory::AllocationType::kReserveCommit,
-      memory::PageAccess::kReadWrite));
+      memory::PageAccess::kReadWrite)) RegisterFile();
 }
 
 GraphicsSystem::~GraphicsSystem() = default;
@@ -276,7 +278,6 @@ X_STATUS GraphicsSystem::Setup(cpu::Processor* processor,
 
 void GraphicsSystem::Shutdown() {
   if (command_processor_) {
-    EndTracing();
     command_processor_->Shutdown();
     command_processor_.reset();
   }
@@ -366,6 +367,11 @@ uint32_t GraphicsSystem::ReadRegister(uint32_t addr) {
       return 0x0000200E;
     case XE_GPU_REG_RB_HSIO_INTERFACE_ALIGNER_VALUE:
       return 0x00BBBBBB;
+    case XE_GPU_REG_RBBM_PERFCOUNTER0_LOW:
+    case XE_GPU_REG_RBBM_PERFCOUNTER0_HI:
+    case XE_GPU_REG_RBBM_PERFCOUNTER1_LOW:
+    case XE_GPU_REG_RBBM_PERFCOUNTER1_HI:
+      return ReadPerfCounter(r);
     case XE_GPU_REG_D1MODE_V_COUNTER: {
       // Free-running scanline counter, like Xenos drives off the pixel clock.
       // Cycles 0..(total_lines-1) every frame, including the vertical-blank
@@ -427,6 +433,26 @@ void GraphicsSystem::WriteRegister(uint32_t addr, uint32_t value) {
       break;
     case 0x1844:  // AVIVO_D1GRPH_PRIMARY_SURFACE_ADDRESS
       break;
+    case XE_GPU_REG_D1CRTC_DOUBLE_BUFFER_CONTROL:
+      // Bit 0 takes the new surface registers and clears at once. Frames are
+      // shown from the guest's swaps, so there's nothing to take.
+      value &= ~UINT32_C(1);
+      break;
+    case XE_GPU_REG_DC_LUT_AUTOFILL:
+      // The fill finishes at once. Whether bit 0 stays set afterwards isn't
+      // known.
+      if (value & 0b1) {
+        const uint32_t write_enable_mask =
+            register_file()->values[XE_GPU_REG_DC_LUT_WRITE_EN_MASK];
+        command_processor_->CallInThread([this, write_enable_mask]() {
+          command_processor_->AutofillGammaRamp256EntryTable(write_enable_mask);
+        });
+      }
+      value |= 0b10;
+      break;
+    case XE_GPU_REG_CP_PERFMON_CNTL:
+      WritePerfmonControl(value);
+      break;
     default:
       XELOGW("Unknown GPU register {:04X} write: {:08X}", r, value);
       break;
@@ -434,6 +460,52 @@ void GraphicsSystem::WriteRegister(uint32_t addr, uint32_t value) {
 
   assert_true(r < RegisterFile::kRegisterCount);
   this->register_file()->values[r] = value;
+}
+
+// CP_PERFMON_CNTL: 0 resets the count, 1 starts it, anything else holds it.
+// While counting, RBBM_PERFCOUNTER0 and 1 with select 0 count GPU clocks, ten
+// per guest time base tick (498.75 MHz).
+void GraphicsSystem::WritePerfmonControl(uint32_t value) {
+  std::lock_guard<std::mutex> lock(perfmon_mutex_);
+  const uint64_t now = Clock::QueryGuestTickCount();
+  if (perfmon_counting_) {
+    perfmon_clocks_ += (now - perfmon_start_tick_) * 10;
+  }
+  switch (value) {
+    case 0:
+      perfmon_counting_ = false;
+      perfmon_clocks_ = 0;
+      break;
+    case 1:
+      perfmon_counting_ = true;
+      perfmon_start_tick_ = now;
+      break;
+    default:
+      perfmon_counting_ = false;
+      break;
+  }
+}
+
+uint32_t GraphicsSystem::ReadPerfCounter(uint32_t index) {
+  const uint32_t select =
+      register_file_->values[index <= XE_GPU_REG_RBBM_PERFCOUNTER0_HI
+                                 ? XE_GPU_REG_RBBM_PERFCOUNTER0_SELECT
+                                 : XE_GPU_REG_RBBM_PERFCOUNTER1_SELECT];
+  if (select) {
+    return register_file_->values[index];
+  }
+  uint64_t clocks;
+  {
+    std::lock_guard<std::mutex> lock(perfmon_mutex_);
+    clocks = perfmon_clocks_;
+    if (perfmon_counting_) {
+      clocks += (Clock::QueryGuestTickCount() - perfmon_start_tick_) * 10;
+    }
+  }
+  return (index == XE_GPU_REG_RBBM_PERFCOUNTER0_HI ||
+          index == XE_GPU_REG_RBBM_PERFCOUNTER1_HI)
+             ? uint32_t(clocks >> 32)
+             : uint32_t(clocks);
 }
 
 void GraphicsSystem::InitializeRingBuffer(uint32_t ptr, uint32_t size_log2) {
@@ -580,8 +652,6 @@ void GraphicsSystem::BeginTracing() {
     WarnTraceCaptureUnavailable();
   }
 }
-
-void GraphicsSystem::EndTracing() { command_processor_->EndTracing(); }
 
 void GraphicsSystem::RequestEndTracing() {
   command_processor_->RequestEndTracing();

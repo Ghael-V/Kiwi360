@@ -26,6 +26,7 @@
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/threading.h"
+#include "xenia/base/utf8.h"
 #include "xenia/net/nostr/tls_trust.h"
 #include "xenia/net/nostr/websocket.h"
 #include "xenia/net/xnet_secure.h"
@@ -44,7 +45,7 @@ constexpr auto kPublishWindow = std::chrono::seconds(60);
 constexpr size_t kMaxQueued = 64;
 constexpr size_t kMaxSent = 256;
 constexpr size_t kMaxSeen = 1024;
-// A connection that lasted this long starts its retries over.
+// A connection or subscription that lasted this long starts its retries over.
 constexpr auto kStableConnection = std::chrono::seconds(60);
 
 int RandomBytes(void*, unsigned char* output, size_t size) {
@@ -58,7 +59,15 @@ bool Matches(const Filter& filter, const Event& event) {
           filter.kinds.end()) {
     return false;
   }
+  if (!filter.authors.empty() &&
+      std::find(filter.authors.begin(), filter.authors.end(), event.pubkey) ==
+          filter.authors.end()) {
+    return false;
+  }
   if (filter.since && event.created_at < *filter.since) {
+    return false;
+  }
+  if (filter.until && event.created_at > *filter.until) {
     return false;
   }
   for (const auto& query : filter.tags) {
@@ -76,7 +85,7 @@ bool Matches(const Filter& filter, const Event& event) {
   return true;
 }
 
-// Rejections that will repeat for every event of the kind.
+// Rejections that will repeat for every event of the kind or subscription.
 bool Permanent(std::string_view message) {
   return message.starts_with("blocked:") ||
          message.starts_with("restricted:") ||
@@ -145,8 +154,11 @@ struct RelayPool::State {
 
   explicit State(Timing timing) : timing(timing) {}
 
-  void Deliver(std::string_view subscription, const Event& event);
-  void EndOfStored(std::string_view subscription, std::string_view relay);
+  void Deliver(std::string_view subscription, std::string_view relay,
+               const Event& event);
+  // Runs |handler| of |subscription|, if it has that, with |relay|.
+  void Tell(std::string_view subscription, std::string_view relay,
+            std::function<void(std::string_view relay)> Handlers::* handler);
   const mbedtls_ssl_config* Tls() {
     if (!tls) {
       tls = std::make_unique<TlsConfig>();
@@ -164,6 +176,8 @@ struct RelayPool::State {
   std::vector<std::unique_ptr<Relay>> relays;
   std::atomic<SubscriptionId> next_subscription{1};
   std::atomic<size_t> connected{0};
+  // Relays that the last attempt to connect to failed.
+  std::atomic<size_t> unreachable{0};
   std::thread thread;
 };
 
@@ -196,6 +210,7 @@ class RelayPool::Relay {
   }
 
   void Unsubscribe(RelayPool::SubscriptionId id) {
+    closed_.erase(id);
     if (phase_ == Phase::kOpen) {
       SendText(CloseMessage(SubscriptionName(id)));
     }
@@ -217,6 +232,16 @@ class RelayPool::Relay {
 
  private:
   enum class Phase { kWaiting, kConnecting, kTls, kUpgrading, kOpen };
+
+  // A subscription the relay closed on this connection.
+  struct ClosedSubscription {
+    ClosedSubscription(asio::io_context& io, std::chrono::milliseconds retry)
+        : timer(io), retry(retry) {}
+    asio::steady_timer timer;
+    std::chrono::milliseconds retry;
+    bool waiting = false;
+    Clock::time_point subscribed;
+  };
 
   void Connect() {
     phase_ = Phase::kConnecting;
@@ -472,6 +497,16 @@ class RelayPool::Relay {
     }
     failures_ = 0;
     ++pool_.connected;
+    // The network may only just be back.
+    if (pool_.unreachable == pool_.relays.size()) {
+      for (const auto& relay : pool_.relays) {
+        relay->TryAgain();
+      }
+    }
+    if (unreachable_) {
+      unreachable_ = false;
+      --pool_.unreachable;
+    }
     for (const auto& [id, subscription] : pool_.subscriptions) {
       SendText(RequestMessage(SubscriptionName(id), subscription.filters));
     }
@@ -534,10 +569,10 @@ class RelayPool::Relay {
     }
     switch (message->type) {
       case RelayMessage::Type::kEvent:
-        pool_.Deliver(message->subscription, message->event);
+        pool_.Deliver(message->subscription, text_, message->event);
         break;
       case RelayMessage::Type::kEndOfStored:
-        pool_.EndOfStored(message->subscription, text_);
+        pool_.Tell(message->subscription, text_, &Handlers::end_of_stored);
         break;
       case RelayMessage::Type::kOk:
         unanswered_.erase(message->event_id);
@@ -546,8 +581,7 @@ class RelayPool::Relay {
         }
         break;
       case RelayMessage::Type::kClosed:
-        XELOGD("Nostr: {} closed subscription {}: {}", text_,
-               message->subscription, message->message);
+        Closed(message->subscription, message->message);
         break;
       case RelayMessage::Type::kNotice:
         XELOGD("Nostr: {} notice: {}", text_, message->message);
@@ -555,6 +589,51 @@ class RelayPool::Relay {
       case RelayMessage::Type::kAuth:
         break;
     }
+  }
+
+  void Closed(const std::string& name, const std::string& reason) {
+    const auto id = ParseSubscriptionName(name);
+    // Relays may confirm that one was unsubscribed.
+    if (!id || !pool_.subscriptions.contains(*id)) {
+      return;
+    }
+    if (Permanent(reason)) {
+      if (!refused_) {
+        refused_ = true;
+        XELOGW("Nostr: {} won't take subscriptions: {}", text_, reason);
+      }
+    } else {
+      XELOGD("Nostr: {} closed subscription {}: {}", text_, name, reason);
+      SubscribeAgain(*id);
+    }
+    // The handler may unsubscribe.
+    pool_.Tell(name, text_, &Handlers::closed);
+  }
+
+  void SubscribeAgain(RelayPool::SubscriptionId id) {
+    auto& closed = closed_.try_emplace(id, pool_.io, pool_.timing.first_retry)
+                       .first->second;
+    if (closed.waiting) {
+      return;
+    }
+    if (Clock::now() - closed.subscribed >= kStableConnection) {
+      closed.retry = pool_.timing.first_retry;
+    }
+    closed.waiting = true;
+    closed.timer.expires_after(closed.retry);
+    closed.retry = std::min(closed.retry * 2, pool_.timing.max_retry);
+    const uint64_t attempt = attempt_;
+    closed.timer.async_wait([this, attempt, id](const asio::error_code& error) {
+      const auto subscription = pool_.subscriptions.find(id);
+      const auto closed = closed_.find(id);
+      if (error || attempt != attempt_ || closed == closed_.end() ||
+          subscription == pool_.subscriptions.end()) {
+        return;
+      }
+      closed->second.waiting = false;
+      closed->second.subscribed = Clock::now();
+      Subscribe(id, subscription->second.filters);
+    });
   }
 
   void Rejected(const EventId& id, const std::string& reason) {
@@ -603,6 +682,19 @@ class RelayPool::Relay {
     tls_in_read_ = 0;
   }
 
+  // Connects now instead of after the wait.
+  void TryAgain() {
+    if (unreachable_) {
+      unreachable_ = false;
+      --pool_.unreachable;
+    }
+    if (phase_ == Phase::kWaiting) {
+      retry_ = pool_.timing.first_retry;
+      ++attempt_;
+      Connect();
+    }
+  }
+
   void Fail(const std::string& reason) {
     if (phase_ == Phase::kWaiting) {
       return;
@@ -612,6 +704,9 @@ class RelayPool::Relay {
       if (Clock::now() - opened_ >= kStableConnection) {
         retry_ = pool_.timing.first_retry;
       }
+    } else if (!unreachable_) {
+      unreachable_ = true;
+      ++pool_.unreachable;
     }
     if (!failures_++) {
       XELOGW("Nostr: {} {}", text_, reason);
@@ -626,6 +721,7 @@ class RelayPool::Relay {
     ResetTls();
     writes_.clear();
     unanswered_.clear();
+    closed_.clear();
     head_.clear();
     reader_ = websocket::FrameReader(kMaxMessage);
     const uint64_t attempt = attempt_;
@@ -648,6 +744,8 @@ class RelayPool::Relay {
   Phase phase_ = Phase::kWaiting;
   std::chrono::milliseconds retry_;
   uint32_t failures_ = 0;
+  // Whether the last attempt failed.
+  bool unreachable_ = false;
   Clock::time_point opened_;
   Clock::time_point last_heard_;
 
@@ -666,9 +764,13 @@ class RelayPool::Relay {
   // Sent events no OK message has answered yet.
   std::set<EventId> unanswered_;
   std::set<uint32_t> blocked_kinds_;
+  std::map<RelayPool::SubscriptionId, ClosedSubscription> closed_;
+  // Whether it logged that the relay blocks subscriptions.
+  bool refused_ = false;
 };
 
-void RelayPool::State::Deliver(std::string_view name, const Event& event) {
+void RelayPool::State::Deliver(std::string_view name, std::string_view relay,
+                               const Event& event) {
   const auto id = ParseSubscriptionName(name);
   const auto found = id ? subscriptions.find(*id) : subscriptions.end();
   if (found == subscriptions.end()) {
@@ -677,8 +779,13 @@ void RelayPool::State::Deliver(std::string_view name, const Event& event) {
   auto& subscription = found->second;
   if (!std::any_of(
           subscription.filters.begin(), subscription.filters.end(),
-          [&](const Filter& filter) { return Matches(filter, event); }) ||
-      subscription.seen.contains(event.id) || !Verify(event)) {
+          [&](const Filter& filter) { return Matches(filter, event); })) {
+    return;
+  }
+  if (subscription.handlers.sent) {
+    subscription.handlers.sent(relay, event);
+  }
+  if (subscription.seen.contains(event.id) || !Verify(event)) {
     return;
   }
   if (subscription.seen_order.size() == kMaxSeen) {
@@ -693,15 +800,17 @@ void RelayPool::State::Deliver(std::string_view name, const Event& event) {
   }
 }
 
-void RelayPool::State::EndOfStored(std::string_view name,
-                                   std::string_view relay) {
+void RelayPool::State::Tell(
+    std::string_view name, std::string_view relay,
+    std::function<void(std::string_view relay)> Handlers::* handler) {
   const auto id = ParseSubscriptionName(name);
   const auto found = id ? subscriptions.find(*id) : subscriptions.end();
   if (found == subscriptions.end()) {
     return;
   }
-  if (const auto handler = found->second.handlers.end_of_stored) {
-    handler(relay);
+  // A copy, since it may unsubscribe.
+  if (const auto run = found->second.handlers.*handler) {
+    run(relay);
   }
 }
 
@@ -779,16 +888,14 @@ void RelayPool::Publish(const Event& event) {
 
 std::vector<std::string> SplitRelayList(std::string_view text) {
   std::vector<std::string> relays;
-  while (true) {
-    const size_t start = text.find_first_not_of(" ,");
-    if (start == std::string_view::npos) {
-      return relays;
+  for (const std::string_view entry : xe::utf8::split(text, ",")) {
+    const size_t start = entry.find_first_not_of(' ');
+    if (start != std::string_view::npos) {
+      relays.emplace_back(
+          entry.substr(start, entry.find_last_not_of(' ') - start + 1));
     }
-    text.remove_prefix(start);
-    const size_t end = std::min(text.find_first_of(" ,"), text.size());
-    relays.emplace_back(text.substr(0, end));
-    text.remove_prefix(end);
   }
+  return relays;
 }
 
 void RelayPool::Flush(std::chrono::milliseconds timeout) {
@@ -810,5 +917,9 @@ void RelayPool::Flush(std::chrono::milliseconds timeout) {
 }
 
 size_t RelayPool::connected() const { return state_->connected; }
+
+size_t RelayPool::reachable() const {
+  return state_->relays.size() - state_->unreachable;
+}
 
 }  // namespace xe::net::nostr

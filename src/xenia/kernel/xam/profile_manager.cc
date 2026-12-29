@@ -339,6 +339,16 @@ UserProfile* ProfileManager::GetProfile(uint8_t user_index) const {
   return logged_profiles_.at(user_index).get();
 }
 
+std::unique_ptr<UserProfile> ProfileManager::LoadSignedOutProfile(
+    const uint64_t xuid, const uint32_t title_id) {
+  const X_XAMACCOUNTINFO* account = GetAccount(xuid);
+  if (!account) {
+    return nullptr;
+  }
+  return std::make_unique<UserProfile>(xuid, account, GetProfilePath(xuid),
+                                       title_id);
+}
+
 bool ProfileManager::LoadAccount(const uint64_t xuid) {
   const std::string xuid_as_string = fmt::format("{:016X}", xuid);
 
@@ -399,13 +409,8 @@ std::vector<uint8_t> ProfileManager::GetAccountIcon(const uint64_t xuid) {
       XTileType::kPersonalGamerTileSmall, XTileType::kGamerTileSmall};
 
   if (const auto profile = GetProfile(xuid); profile) {
-    for (const XTileType tile_type : kIconTiles) {
-      const auto icon = profile->GetProfileIcon(tile_type);
-      if (!icon.empty()) {
-        return {icon.begin(), icon.end()};
-      }
-    }
-    return {};
+    const auto icon = profile->GetProfileIcon(XTileType::kPersonalGamerTile);
+    return {icon.begin(), icon.end()};
   }
 
   if (!accounts_.contains(xuid) || !MountProfile(xuid)) {
@@ -439,6 +444,10 @@ std::vector<uint8_t> ProfileManager::GetAccountIcon(const uint64_t xuid) {
   }
 
   DismountProfile(xuid);
+  if (icon_data.empty()) {
+    const auto icon = DefaultProfileIcon(false);
+    icon_data.assign(icon.begin(), icon.end());
+  }
   return icon_data;
 }
 

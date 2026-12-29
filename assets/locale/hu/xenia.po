@@ -1014,10 +1014,6 @@ msgstr "Eltávolítás a listáról"
 msgid "Remove this override"
 msgstr "Felülbírálat eltávolítása"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Megjelenítés:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1375,19 +1371,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "%08X cím"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "A dxil.dll nem található, a Direct3D 12 árnyékolókhoz szükséges. Letöltés most (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "A D3D12Core.dll nem található, a Shader Model 6.6-hoz szükséges. Letöltés most (~35 MB) és újraindítás?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "A D3D12SDKLayers.dll nem található, a Direct3D 12 hibakeresési réteghez szükséges. Letöltés most (~35 MB) és újraindítás?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "A letöltés sikertelen. Ellenőrizze az internetkapcsolatát, és próbálja újra."
@@ -1408,22 +1391,13 @@ msgstr "A telepített Microsoft Visual C++ futtatókörnyezet %u.%u.%u régebbi,
 msgid "Failed to install the downloaded files."
 msgstr "A letöltött fájlok telepítése sikertelen."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "A DirectX 12 Agility SDK futtatókörnyezet telepítve, de az automatikus újraindítás sikertelen. Indítsa újra a Xeniát."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "A Microsoft Visual C++ futtatókörnyezet telepítve, de az automatikus újraindítás sikertelen. Indítsa újra a Xeniát."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "A Direct3D 12 hibakeresési réteg telepítve, de az automatikus újraindítás sikertelen. Indítsa újra a Xeniát."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "A vulkan-1.dll nem található, a Vulkan grafikus háttérrendszerhez szükséges. Letöltés most (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1982,3 +1956,128 @@ msgstr "Xbox Live: Nincs csatlakozva"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Nincs engedélyezve"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (nincs csatlakoztatva)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Mikrofon: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Mikrofon: %s (nincs csatlakoztatva)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Mikrofon: Nincs"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Letöltés"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Frissítések keresése…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Nem sikerült frissítéseket keresni. Ellenőrizze az internetkapcsolatát, és próbálja újra."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "A Xenia-edge %s letöltése folyamatban…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "A frissítés telepítése sikertelen."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "A frissítés telepítve. A használatához indítsa újra a Xenia-edge-et."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Elérhető a Xenia-edge %s. Az Ön verziója: %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "A Xenia-edge %s a legújabb verzió."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Xenia-edge-frissítés"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Ne jelenjen meg többé"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Hálózathasználat"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Az online többjátékos funkciók támogatásához a Xenia Edge több nyilvános internetes kiszolgálóhoz csatlakozik. Ezeket Nostr-reléknek hívják, és a játékoskeresést segítik, hogy minden játékban megtalálhassa a többi online játékost. Az alkalmazás azt is ezek segítségével állapítja meg, hogy mely játékokban vannak éppen online játékosok.\n"
+"\n"
+"Mint minden kiszolgáló, amelyhez csatlakozik, a relék is láthatják az Ön IP-címét. Ugyanígy azok a játékosok is, akikkel online munkamenetet létesít, mivel a Live-kapcsolatok P2P-kapcsolatok. Az online játékosok számának puszta lekérdezése nem hoz létre kapcsolatot más játékosokkal.\n"
+"\n"
+"A Live-ranglistákat használó játékokban elért pontszámok az Ön Gamertagjével együtt felkerülnek a relékre, ahol bárki láthatja őket.\n"
+"\n"
+"Ha csak a helyi hálózaton szeretne játszani, és nem szeretne a nyilvános kiszolgálókhoz csatlakozni, kapcsolja be a network_live_local_only beállítást. A hálózat teljes kikapcsolásához adja meg a következőt: network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"A Xenia Edge nem tartalmaz címfrissítéseket, sem rájuk mutató hivatkozásokat. Ellenőrizni tudja, hogy az XboxUnity (xboxunity.net) közösségi webhelyen van-e frissítés ehhez a játékhoz. Ha talál ilyet, dönthet a letöltése mellett, és az közvetlenül az XboxUnity webhelyről érkezik.\n"
+"\n"
+"Ez a funkció kényelmi célt szolgál, javasoljuk, hogy mindig a saját konzoljáról származó címfrissítéseket használja. Ha már megvan a címfrissítés, telepítheti fájlból."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Mikrofonos fejhallgató"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Kimenet: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Kimenet: %s (nincs csatlakoztatva)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Kimenet: Nincs"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Mikrofonok"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Hangerő: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Futó cím leállítása és visszatérés az Xbox vezérlőpulthoz"

@@ -1013,10 +1013,6 @@ msgstr "Uit lijst verwijderen"
 msgid "Remove this override"
 msgstr "Deze overschrijving verwijderen"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Rendering:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1374,19 +1370,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "titel %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll niet gevonden, vereist voor Direct3D 12-shaders. Nu downloaden (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll niet gevonden, vereist voor Shader Model 6.6. Nu downloaden (~35 MB) en opnieuw opstarten?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll niet gevonden, vereist voor de Direct3D 12-debuglaag. Nu downloaden (~35 MB) en opnieuw opstarten?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Download mislukt. Controleer je internetverbinding en probeer het opnieuw."
@@ -1407,22 +1390,13 @@ msgstr "De geïnstalleerde Microsoft Visual C++-runtime %u.%u.%u is ouder dan de
 msgid "Failed to install the downloaded files."
 msgstr "Kan de gedownloade bestanden niet installeren."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "DirectX 12 Agility SDK-runtime geïnstalleerd, maar automatisch opnieuw opstarten is mislukt. Start Xenia opnieuw op."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Microsoft Visual C++-runtime geïnstalleerd, maar automatisch opnieuw opstarten is mislukt. Start Xenia opnieuw op."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Direct3D 12-debuglaag geïnstalleerd, maar automatisch opnieuw opstarten is mislukt. Start Xenia opnieuw op."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll niet gevonden, vereist voor de grafische Vulkan-backend. Nu downloaden (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1981,3 +1955,128 @@ msgstr "Xbox Live: Niet verbonden"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Niet ingeschakeld"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (niet verbonden)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Microfoon"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Microfoon: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Microfoon: %s (niet verbonden)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Microfoon: Geen"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Downloaden"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Controleren op updates…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Kan niet controleren op updates. Controleer je internetverbinding en probeer het opnieuw."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Xenia-edge %s wordt gedownload…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Kan de update niet installeren."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "De update is geïnstalleerd. Start Xenia-edge opnieuw om deze te gebruiken."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Xenia-edge %s is beschikbaar. Je hebt %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s is de nieuwste versie."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Xenia-edge-update"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Dit niet meer weergeven"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Netwerkgebruik"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Om online multiplayerfuncties te ondersteunen, maakt Xenia Edge verbinding met verschillende openbare servers op internet. Deze heten Nostr-relays en worden gebruikt voor matchmaking, om andere spelers te vinden die in elk spel online zijn. De app gebruikt ze ook om te bepalen in welke spellen er op dit moment spelers online zijn.\n"
+"\n"
+"Net als elke server waarmee u verbinding maakt, kunnen de relays uw IP-adres zien. Dat geldt ook voor de spelers met wie u een onlinesessie opzet, omdat Live-verbindingen P2P zijn. Alleen controleren hoeveel spelers online zijn, maakt geen verbinding met andere spelers.\n"
+"\n"
+"Scores uit games met Live-ranglijsten worden samen met uw gamertag op de relays geplaatst, waar iedereen ze kan zien.\n"
+"\n"
+"Als u alleen op uw lokale netwerk wilt spelen en geen verbinding wilt maken met de openbare servers, schakelt u network_live_local_only in. Als u de netwerkfuncties volledig wilt uitschakelen, stelt u network_transport = \"off\" in."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge bevat geen titelupdates of koppelingen ernaar. Het kan controleren of XboxUnity (xboxunity.net), een communitywebsite, er een heeft voor dit spel. Als er een wordt gevonden, kunt u ervoor kiezen deze te downloaden, rechtstreeks van XboxUnity.\n"
+"\n"
+"Deze functie wordt voor het gemak aangeboden; het wordt aanbevolen altijd titelupdates te gebruiken die u van uw eigen console hebt verkregen. Als u de titelupdate al hebt, kunt u deze installeren vanuit een bestand."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Headset"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Uitvoer: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Uitvoer: %s (niet verbonden)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Uitvoer: Geen"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Spraak"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Volume: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Actieve titel stoppen en terug naar het dashboard"

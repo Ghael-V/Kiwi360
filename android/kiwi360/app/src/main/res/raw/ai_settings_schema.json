@@ -133,7 +133,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "true",
-   "description": "Wait for memory export from pixel shaders to reach guest RAM at a fence, an interrupt or a coherency request for its range. Games read this output on the CPU right after. When off, D3D12 and Vulkan hold the fence or interrupt back until the output lands instead, if it reaches guest RAM in place (see enable_host_buffer). Needs memexport_enable."
+   "description": "Wait for memory export from pixel shaders to reach guest RAM at a fence, an interrupt or a coherency request for its range. Games read this output on the CPU right after. When off, Vulkan holds the fence or interrupt back until the output lands instead, if it reaches guest RAM in place (see enable_host_buffer). Needs memexport_enable."
   },
   {
    "key": "memexport_await_vertex_exports",
@@ -178,7 +178,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "false",
-   "description": "Controls in-shader emulation of the ZFail, StencilFail and Total ZPD counters to supplement both native and counter-based ZPass testing. Most titles only use the ZPass counter, so this is off by default since it's typically slow and rife with readback sync. RTV/FBO approximates Total and ZFail, whereas ROV/FSI uses depth/stencil tests in-shader to count everything like Xenos does."
+   "description": "Counts the samples reaching the depth/stencil test in-shader to approximate the Total and ZFail ZPD counters on top of the native ZPass count. StencilFail can't be told apart and is counted as ZFail. Most titles only use the ZPass counter, so this is off by default since it's typically slow and rife with readback sync."
   },
   {
    "key": "occlusion_query_viz",
@@ -186,17 +186,8 @@
    "source": "hidden",
    "cvar_type": "bool",
    "type": "bool",
-   "default": "false",
-   "description": "Enables VIZ_QUERY (VIZ) visibility tests for draws with a VIZ token. VIZ is the 360's version of conditional rendering / predication queries. Titles mostly use it to combat overdraw, but it can also be used for post-process effects like lens flares. When enabled, coarse occlusion queries feed predicates which, when available, can skip draws that aren't visible. Since VIZ is primarily a GPU mechanism, most..."
-  },
-  {
-   "key": "precise_interpolation",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
    "default": "true",
-   "description": "NVIDIA GPUs only. Avoid hardware interpolation precision differences in pixel shader inputs. Fixes noise artifacts in games like Perfect Dark and Tenchu Z that do exact equality comparisons on interpolated values. Interpolates manually with fragment shader barycentrics (VK_KHR_fragment_shader_barycentric on Vulkan, SV_Barycentrics on Direct3D 12) where supported, otherwise a geometry shader makes values that are..."
+   "description": "Enables VIZ_QUERY (VIZ) visibility tests for draws with a VIZ token. VIZ is the 360's version of conditional rendering / predication queries. Titles mostly use it to combat overdraw, but it can also be used for post-process effects like lens flares. When enabled, coarse occlusion queries feed predicates which, when available, can skip draws that aren't visible. Since VIZ is primarily a GPU mechanism, most..."
   },
   {
    "key": "readback_resolve",
@@ -222,8 +213,8 @@
    "source": "hidden",
    "cvar_type": "bool",
    "type": "bool",
-   "default": "true",
-   "description": "When using resolution scaling, apply the hack that stretches the first surely covered host pixel in the left and top sides of render target resolve areas to eliminate the gap caused by the half-pixel offset (this is necessary for certain games to display the scene graphics)."
+   "default": "false",
+   "description": "When using resolution scaling, apply the hack that stretches the first surely covered host pixel in the left and top sides of render target resolve areas to eliminate the gap caused by the half-pixel offset. Full-screen passes drawn as rectangles or single quads cover whole guest pixels without it. It overwrites the resolved contents there, such as saved depth."
   },
   {
    "key": "texture_point_snap",
@@ -242,15 +233,6 @@
    "type": "bool",
    "default": "false",
    "description": "Use approximate compare for alpha values to prevent flickering on NVIDIA graphics cards"
-  },
-  {
-   "key": "value_convert_7e3_8888_reuse",
-   "tier": "allow",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "true",
-   "description": "Decode (HDR float to LDR unorm) instead of bit-reinterpreting when a 7e3 (2_10_10_10_FLOAT) EDRAM tile is reused in place as 8_8_8_8 and the reusing draw blends over it, so the background is not colored garbage (e.g. Deadly Premonition foliage). On by default. Set to false to force bit-exact reinterpretation if a title regresses."
   },
   {
    "key": "anisotropic_override",
@@ -397,7 +379,7 @@
    "cvar_type": "bool",
    "type": "bool",
    "default": "true",
-   "description": "When the CPU writes to a texture's memory pages, compare the texture's guest data with the last load before reloading it."
+   "description": "When the CPU writes to a texture's memory pages, compare the texels with the last load before reloading it."
   },
   {
    "key": "kiwi_structured_forward_cf",
@@ -606,7 +588,7 @@
    "type": "int",
    "min": "4",
    "max": "64",
-   "description": "Allows changing max buffered audio frames to reduce audio delay. Lowering this value might cause performance issues. Value range: [4-64]"
+   "description": "Maximum number of audio frames to buffer. Each adds about 5 ms of audio delay, 32 ms in total at the default of 8. Lowering this value makes crackling more likely. Value range: [4-64]"
   },
   {
    "key": "storage_request_timing",
@@ -616,25 +598,6 @@
    "type": "bool",
    "default": "true",
    "description": "Make reads from the launched title's storage take as long as a console drive would. Disable to read at host speed."
-  },
-  {
-   "key": "render_target_path",
-   "tier": "risky",
-   "source": "hidden",
-   "cvar_type": "string",
-   "type": "enum",
-   "default": "0",
-   "enum": [
-    {
-     "name": "performance",
-     "value": 0
-    },
-    {
-     "name": "accuracy",
-     "value": 1
-    }
-   ],
-   "description": "Render target emulation path to use across all GPU backends. Use: [performance, accuracy] performance: Host render targets and fixed-function blending and depth/stencil testing, copying between render targets when needed. Lower accuracy (limited pixel format support). Performance limited primarily by render target layout changes requiring copying, but generally higher. Maps to 'fbo' on Vulkan and 'rtv' on D3D12...."
   },
   {
    "key": "half_pixel_offset",
@@ -874,15 +837,6 @@
    "type": "bool",
    "default": "true",
    "description": "Apply title updates."
-  },
-  {
-   "key": "allow_avatar_initialization",
-   "tier": "risky",
-   "source": "hidden",
-   "cvar_type": "bool",
-   "type": "bool",
-   "default": "false",
-   "description": "Enable Avatar Initialization Only set true when testing Avatar games. Certain games may crash due to requirement of full avatar implementation."
   },
   {
    "key": "xma_decoder",

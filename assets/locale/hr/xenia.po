@@ -1012,10 +1012,6 @@ msgstr "Ukloni s popisa"
 msgid "Remove this override"
 msgstr "Ukloni ovu zamjenu"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Iscrtavanje:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1372,19 +1368,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "naslov %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll nije pronađen, potreban za Direct3D 12 shadere. Preuzeti sada (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll nije pronađen, potreban za Shader Model 6.6. Preuzeti sada (~35 MB) i ponovno pokrenuti?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll nije pronađen, potreban za Direct3D 12 sloj za otklanjanje pogrešaka. Preuzeti sada (~35 MB) i ponovno pokrenuti?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Preuzimanje nije uspjelo. Provjerite internetsku vezu i pokušajte ponovno."
@@ -1405,22 +1388,13 @@ msgstr "Instalirani Microsoft Visual C++ runtime %u.%u.%u stariji je od %u.%u ko
 msgid "Failed to install the downloaded files."
 msgstr "Preuzete datoteke nije moguće instalirati."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "DirectX 12 Agility SDK runtime instaliran, ali automatsko ponovno pokretanje nije uspjelo. Ponovno pokrenite Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Microsoft Visual C++ runtime instaliran, ali automatsko ponovno pokretanje nije uspjelo. Ponovno pokrenite Xenia."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Direct3D 12 sloj za otklanjanje pogrešaka instaliran, ali automatsko ponovno pokretanje nije uspjelo. Ponovno pokrenite Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll nije pronađen, potreban za Vulkan grafički backend. Preuzeti sada (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1979,3 +1953,128 @@ msgstr "Xbox Live: Nije povezan"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Nije omogućen"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (nije povezan)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Mikrofon: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Mikrofon: %s (nije povezan)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Mikrofon: Nijedan"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Preuzmi"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Provjeri ažuriranja…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Provjera ažuriranja nije uspjela. Provjerite internetsku vezu i pokušajte ponovno."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Preuzimanje programa Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Ažuriranje nije moguće instalirati."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "Ažuriranje je instalirano. Ponovno pokrenite Xenia-edge da biste ga koristili."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Dostupan je Xenia-edge %s. Imate verziju %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s najnovija je verzija."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Ažuriranje programa Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Ne prikazuj ovo više"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Korištenje mreže"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Kako bi podržala mrežne značajke za više igrača, Xenia Edge povezuje se s nekoliko javnih poslužitelja na internetu. Oni se nazivaju Nostr releji i služe za uparivanje igrača, odnosno pronalaženje drugih igrača koji su na mreži u pojedinoj igri. Aplikacija ih koristi i kako bi utvrdila u kojim su igrama igrači trenutačno na mreži.\n"
+"\n"
+"Kao i svaki poslužitelj s kojim se povežete, releji mogu vidjeti vašu IP adresu. Mogu je vidjeti i igrači s kojima uspostavite mrežnu sesiju jer su Live veze P2P. Sama provjera broja igrača na mreži ne povezuje vas s drugim igračima.\n"
+"\n"
+"Rezultati iz igara s Live ljestvicama objavljuju se zajedno s vašim gamertagom na relejima, gdje ih svatko može vidjeti.\n"
+"\n"
+"Da biste igrali samo na lokalnoj mreži i ne povezivali se s javnim poslužiteljima, uključite network_live_local_only. Da biste potpuno isključili umrežavanje, postavite network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge ne sadrži ažuriranja naslova ni poveznice na njih. Može provjeriti ima li XboxUnity (xboxunity.net), web-mjesto zajednice, ažuriranje za ovu igru. Ako se pronađe, možete ga odlučiti preuzeti, a dolazi izravno s XboxUnityja.\n"
+"\n"
+"Ova se funkcija nudi radi praktičnosti, preporučuje se da uvijek koristite ažuriranja naslova koja ste dobili s vlastite konzole. Ako već imate ažuriranje naslova, možete ga instalirati iz datoteke."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Slušalice s mikrofonom"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Izlaz: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Izlaz: %s (nije povezan)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Izlaz: Nijedan"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Glas"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Glasnoća: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Zaustavi pokrenuti naslov i vrati se na nadzornu ploču za Xbox"

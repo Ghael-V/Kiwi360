@@ -18,14 +18,19 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 #include "xenia/cpu/export_resolver.h"
 #include "xenia/kernel/kernel_module.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xam/live_storage_downloads.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_task.h"
 #include "xenia/kernel/xam/xam_xhttp.h"
 #include "xenia/kernel/xam/xam_xnet.h"
+#include "xenia/net/leaderboard_store.h"
 #include "xenia/net/live_directory.h"
 #include "xenia/net/live_presence.h"
 #include "xenia/net/xnet.h"
@@ -33,6 +38,10 @@
 namespace xe {
 namespace kernel {
 namespace xam {
+
+// The launch data that opens |uri|, an Emulator::back_uri(), in the dashboard.
+std::vector<uint8_t> GetDashboardUriLaunchData(uint32_t user_index,
+                                               std::string_view uri);
 
 class XamModule : public KernelModule {
  public:
@@ -64,6 +73,14 @@ class XamModule : public KernelModule {
   std::shared_ptr<net::XNet> started_xnet();
   // Serves Live sessions on the XNet from first use, see GetLiveDirectory.
   std::shared_ptr<net::LiveDirectory> live_directory();
+  // Opened on first use, see GetLeaderboards.
+  std::shared_ptr<net::LeaderboardStore> leaderboards();
+  // Has the relays take back the records of whoever is signed in to Live that
+  // they lost.
+  void RestoreLeaderboards();
+  // Sends the scores that are still pending, which waits for the relays a
+  // little.
+  void FinishLeaderboards();
   // Carries presence and invites over the LAN from when XNet starts. Never
   // waits on XNet, as presence changes under the global critical region.
   std::shared_ptr<net::PresenceBackend> presence_backend();
@@ -87,9 +104,18 @@ class XamModule : public KernelModule {
   void CleanupXNet(bool wsa);
   net::StartupParams xnet_startup_params();
 
+  // Blocks XNet hands the title for it to release.
+  enum class XNetBlock { kQos, kDns };
+  // Records a block of |kind| handed to the title.
+  void AddXNetBlock(XNetBlock kind, uint32_t guest_address);
+  // Forgets a block, false when the title got no block of |kind| there.
+  bool RemoveXNetBlock(XNetBlock kind, uint32_t guest_address);
+
   const std::shared_ptr<XHttpState>& xhttp_state() const {
     return xhttp_state_;
   }
+
+  StorageDownloads& storage_downloads() { return *storage_downloads_; }
 
   using LocalPresences = std::array<LocalPresence, XUserMaxUserCount>;
   LocalPresences local_presence();
@@ -110,6 +136,7 @@ class XamModule : public KernelModule {
   bool xnet_started_ = false;
   std::shared_ptr<net::XNet> xnet_;
   std::shared_ptr<net::LiveDirectory> live_directory_;
+  std::shared_ptr<net::LeaderboardStore> leaderboards_;
   uint16_t system_link_port_ = net::secure::kSystemLinkPort;
   EthernetIntercept ethernet_intercept_;
   TaskPool task_pool_;
@@ -118,7 +145,12 @@ class XamModule : public KernelModule {
   uint32_t xnet_starts_ = 0, wsa_starts_ = 0;
   net::StartupParams xnet_startup_params_ = net::NormalizeStartupParams({});
 
+  std::mutex xnet_blocks_mutex_;
+  std::unordered_map<uint32_t, XNetBlock> xnet_blocks_;
+
   std::shared_ptr<XHttpState> xhttp_state_ = CreateXHttpState();
+  const std::shared_ptr<StorageDownloads> storage_downloads_ =
+      std::make_shared<StorageDownloads>();
 
   // Never held while waiting on anything else.
   std::mutex presence_mutex_;

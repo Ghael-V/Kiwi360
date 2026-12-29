@@ -262,8 +262,10 @@ TEST_CASE("Rejects malformed relay messages", "[nostr]") {
            "[\"OK\",\"" + id.substr(2) + "\",true,\"\"]",
            std::string(R"(["EVENT","sub",{"id":"00"}])"),
            std::string(R"(["EVENT","sub"])"),
+           // Deep enough to overflow the stack of a recursive parser.
+           std::string(1000000, '['),
        }) {
-    INFO(text);
+    INFO(text.substr(0, 100));
     CHECK_FALSE(ParseRelayMessage(text));
   }
   // A tag that isn't all strings.
@@ -302,11 +304,16 @@ TEST_CASE("Builds client messages", "[nostr]") {
   room.kinds = {20001, 20002};
   room.tags = {{'x', {"r1", "r2"}}};
   room.since = 1764600000;
+  room.until = 1764600090;
+  Filter mine;
+  mine.authors = {PublicKey{}};
+  mine.limit = 50;
   Filter any;
-  const Filter filters[] = {room, any};
+  const Filter filters[] = {room, mine, any};
   CHECK(RequestMessage("s1", filters) ==
         R"(["REQ","s1",{"kinds":[20001,20002],"#x":["r1","r2"],)"
-        R"("since":1764600000},{}])");
+        R"("since":1764600000,"until":1764600090},{"authors":[")" +
+            std::string(64, '0') + R"("],"limit":50},{}])");
   CHECK(CloseMessage("s1") == R"(["CLOSE","s1"])");
 }
 

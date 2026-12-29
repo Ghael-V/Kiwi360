@@ -10,8 +10,10 @@
 #ifndef XENIA_NET_NOSTR_TESTING_FAKE_RELAY_H_
 #define XENIA_NET_NOSTR_TESTING_FAKE_RELAY_H_
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -67,8 +69,9 @@ inline std::string ServerFrame(uint8_t opcode, std::string_view payload) {
 // tested.
 class FakeRelay {
  public:
-  explicit FakeRelay(bool answering = true)
-      : acceptor_(io_, {asio::ip::address_v4::loopback(), 0}),
+  // On any free port when |port| is 0.
+  explicit FakeRelay(bool answering = true, uint16_t port = 0)
+      : acceptor_(io_, {asio::ip::address_v4::loopback(), port}),
         answering_(answering) {
     AcceptNext();
     thread_ = std::thread([this] { io_.run(); });
@@ -86,10 +89,8 @@ class FakeRelay {
     thread_.join();
   }
 
-  std::string url() const {
-    return "ws://127.0.0.1:" +
-           std::to_string(acceptor_.local_endpoint().port());
-  }
+  uint16_t port() const { return acceptor_.local_endpoint().port(); }
+  std::string url() const { return "ws://127.0.0.1:" + std::to_string(port()); }
 
   // Answers the upgrades that have been waiting.
   void Answer() {
@@ -106,6 +107,24 @@ class FakeRelay {
     rejected_[kind] = std::move(reason);
   }
 
+  // Closes the subscriptions it has with |reason|, as it does new ones until
+  // Allow.
+  void Refuse(std::string reason) {
+    asio::post(io_, [this, reason = std::move(reason)] {
+      refusal_ = reason;
+      for (auto& connection : connections_) {
+        for (const auto& subscription : connection->subscriptions) {
+          Send(connection,
+               "[\"CLOSED\",\"" + subscription + "\",\"" + refusal_ + "\"]");
+        }
+        connection->subscriptions.clear();
+      }
+    });
+  }
+  void Allow() {
+    asio::post(io_, [this] { refusal_.clear(); });
+  }
+
   // Keeps the events it takes from now on and sends them to new
   // subscriptions, only the newest of an addressable event.
   void Store() {
@@ -117,6 +136,13 @@ class FakeRelay {
   void AddStored(const std::string& event_json) {
     std::lock_guard lock(mutex_);
     stored_.push_back({{}, event_json});
+  }
+
+  // Sends new subscriptions only the newest |size| of what it holds up to their
+  // first filter's until.
+  void Page(size_t size) {
+    std::lock_guard lock(mutex_);
+    page_ = size;
   }
 
   void DropConnections() {
@@ -134,6 +160,12 @@ class FakeRelay {
     asio::post(io_, [this] { muted_ = true; });
   }
 
+  // Sends what it holds to new subscriptions, and that it sent it all, only
+  // after |delay|.
+  void Delay(std::chrono::milliseconds delay) {
+    asio::post(io_, [this, delay] { delay_ = delay; });
+  }
+
   // Sends |event_json| to every subscription as is.
   void SendToSubscriptions(const std::string& event_json) {
     asio::post(io_, [this, event_json] {
@@ -149,6 +181,11 @@ class FakeRelay {
   std::vector<std::string> requests() {
     std::lock_guard lock(mutex_);
     return requests_;
+  }
+  // Each REQ as it came.
+  std::vector<std::string> request_texts() {
+    std::lock_guard lock(mutex_);
+    return request_texts_;
   }
   std::vector<std::string> closes() {
     std::lock_guard lock(mutex_);
@@ -175,6 +212,8 @@ class FakeRelay {
     bool upgraded = false;
     std::vector<std::string> subscriptions;
     std::array<char, 4096> buffer;
+    // What's being written and what waits for that.
+    std::deque<std::string> out;
   };
   using ConnectionPtr = std::shared_ptr<Connection>;
 
@@ -288,19 +327,42 @@ class FakeRelay {
     const std::string type = message[0].GetString();
     if (type == "REQ") {
       const std::string subscription = message[1].GetString();
-      connection->subscriptions.push_back(subscription);
       std::vector<std::string> stored;
       {
         std::lock_guard lock(mutex_);
         requests_.push_back(subscription);
+        request_texts_.push_back(text);
         for (const auto& [address, json] : stored_) {
           stored.push_back(json);
         }
+        if (page_) {
+          KeepPage(stored, message);
+        }
       }
-      for (const auto& json : stored) {
-        Send(connection, "[\"EVENT\",\"" + subscription + "\"," + json + "]");
+      if (!refusal_.empty()) {
+        Send(connection,
+             "[\"CLOSED\",\"" + subscription + "\",\"" + refusal_ + "\"]");
+        return;
       }
-      Send(connection, "[\"EOSE\",\"" + subscription + "\"]");
+      connection->subscriptions.push_back(subscription);
+      auto answer = [this, connection, subscription,
+                     stored = std::move(stored)] {
+        for (const auto& json : stored) {
+          Send(connection, "[\"EVENT\",\"" + subscription + "\"," + json + "]");
+        }
+        Send(connection, "[\"EOSE\",\"" + subscription + "\"]");
+      };
+      if (delay_.count()) {
+        auto timer = std::make_shared<asio::steady_timer>(io_, delay_);
+        timer->async_wait(
+            [timer, answer = std::move(answer)](const asio::error_code& error) {
+              if (!error) {
+                answer();
+              }
+            });
+      } else {
+        answer();
+      }
     } else if (type == "CLOSE") {
       const std::string subscription = message[1].GetString();
       std::erase(connection->subscriptions, subscription);
@@ -342,6 +404,29 @@ class FakeRelay {
     }
   }
 
+  // Under the lock.
+  void KeepPage(std::vector<std::string>& stored,
+                const rapidjson::Document& request) const {
+    std::vector<std::pair<int64_t, std::string>> dated;
+    for (std::string& json : stored) {
+      rapidjson::Document event;
+      event.Parse(json.c_str());
+      const int64_t created_at = event["created_at"].GetInt64();
+      if (request.Size() < 3 || !request[2].HasMember("until") ||
+          created_at <= request[2]["until"].GetInt64()) {
+        dated.push_back({created_at, std::move(json)});
+      }
+    }
+    std::stable_sort(
+        dated.begin(), dated.end(),
+        [](const auto& a, const auto& b) { return a.first > b.first; });
+    dated.resize(std::min(dated.size(), page_));
+    stored.clear();
+    for (auto& [created_at, json] : dated) {
+      stored.push_back(std::move(json));
+    }
+  }
+
   // Under the lock. An addressable event replaces the one with the same kind,
   // author and d tag, which here always is older.
   void Keep(const Event& event, const std::string& json) {
@@ -368,9 +453,21 @@ class FakeRelay {
     if (muted_) {
       return;
     }
-    auto buffer = std::make_shared<std::string>(std::move(bytes));
-    asio::async_write(connection->socket, asio::buffer(*buffer),
-                      [buffer](const asio::error_code&, size_t) {});
+    connection->out.push_back(std::move(bytes));
+    if (connection->out.size() == 1) {
+      WriteNext(connection);
+    }
+  }
+
+  void WriteNext(const ConnectionPtr& connection) {
+    asio::async_write(
+        connection->socket, asio::buffer(connection->out.front()),
+        [this, connection](const asio::error_code& error, size_t) {
+          connection->out.pop_front();
+          if (!error && !connection->out.empty()) {
+            WriteNext(connection);
+          }
+        });
   }
 
   asio::io_context io_;
@@ -379,14 +476,19 @@ class FakeRelay {
   // Used on the relay's thread only.
   bool answering_;
   bool muted_ = false;
+  std::chrono::milliseconds delay_{0};
+  std::string refusal_;
   std::vector<ConnectionPtr> connections_;
 
   std::mutex mutex_;
   std::map<uint32_t, std::string> rejected_;
   bool storing_ = false;
+  // Unlimited when 0.
+  size_t page_ = 0;
   // Each event's JSON, by its address when it's addressable.
   std::vector<std::pair<std::string, std::string>> stored_;
   std::vector<std::string> requests_;
+  std::vector<std::string> request_texts_;
   std::vector<std::string> closes_;
   std::vector<Event> events_;
   size_t accepted_ = 0;

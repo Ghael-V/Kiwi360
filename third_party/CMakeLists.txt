@@ -104,14 +104,6 @@ add_library(tomlplusplus INTERFACE)
 target_include_directories(tomlplusplus INTERFACE tomlplusplus/include)
 
 # ==============================================================================
-# dxbc
-# ==============================================================================
-add_library(dxbc STATIC
-  dxbc/DXBCChecksum.cpp
-)
-target_include_directories(dxbc PUBLIC dxbc)
-
-# ==============================================================================
 # discord-rpc
 # ==============================================================================
 add_library(discord-rpc STATIC
@@ -158,8 +150,7 @@ target_include_directories(fmt PUBLIC fmt/include)
 
 # ==============================================================================
 # glslang-spirv (runtime: SPIR-V emission primitives for Xenia's own
-# SpirvShaderTranslator; used by the Vulkan backend and by the Metal backend's
-# SPIRV-Cross path)
+# SpirvShaderTranslator; used by the Vulkan and Metal backends)
 # ==============================================================================
 file(GLOB _glslang_spirv_cpp "glslang/SPIRV/*.cpp")
 file(GLOB _glslang_spirv_h "glslang/SPIRV/*.h")
@@ -279,8 +270,7 @@ endif()
 endif()  # NOT _xe_use_host_shader_cc (SPIRV-Tools + glslang block)
 
 # ==============================================================================
-# SPIRV-Cross (Apple only — used at runtime by xenia-gpu-metal for SPIR-V → MSL
-# via MslShader, and by MoltenVKShaderConverter below)
+# SPIRV-Cross (Apple only — used by MoltenVKShaderConverter below)
 # ==============================================================================
 if(APPLE)
   add_library(spirv-cross STATIC
@@ -298,6 +288,16 @@ if(APPLE)
   if(MSVC)
     target_compile_options(spirv-cross PRIVATE /EHsc)
   endif()
+endif()
+
+# ==============================================================================
+# spirv2air (Apple only — compiles xenia-gpu-metal's SPIR-V shaders straight to
+# AIR)
+# ==============================================================================
+if(APPLE)
+  set(SPIRV2AIR_SPIRV_HEADERS_DIR
+      "${CMAKE_CURRENT_SOURCE_DIR}/SPIRV-Headers/include")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/spirv2air/cmake/spirv2air.cmake")
 endif()
 
 # ==============================================================================
@@ -1434,252 +1434,6 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
     # compiled wx libraries to keep inline assert expansions consistent.
     target_compile_definitions(xe-wxWidgets INTERFACE
         $<$<CONFIG:Release>:wxDEBUG_LEVEL=0>)
-endif()
-
-# spirv_to_dxil (Mesa, NIR based SPIR-V to DXIL) is the D3D12 guest shader
-# backend. Mesa is meson only, so it is built out of tree by meson and linked
-# statically (no runtime DLL, matching the rest of xenia). libspirv_to_dxil.a
-# does not bundle its deps, so we link the whole archive set (nir, vtn,
-# compiler, dxil_compiler, util, blake3, and on Windows the bundled zlib wrap).
-#
-# Built on WIN32 and APPLE. The Windows build runs release with /MD to match
-# xenia's CRT under an MSVC environment so meson detects cl. Verify the archive
-# paths below against the real build output if Mesa is restructured.
-if(WIN32 OR APPLE)
-  # Mesa source tree built for spirv_to_dxil. Defaults to the third_party/mesa
-  # submodule (our fork with the barycentric, linking, keep_io_vars and FSI->ROV
-  # changes). Repoint this cache variable to build a different Mesa checkout.
-  get_filename_component(_xe_mesa_default
-      "${CMAKE_SOURCE_DIR}/third_party/mesa" ABSOLUTE)
-  set(XENIA_MESA_SOURCE_DIR "${_xe_mesa_default}" CACHE PATH
-      "Mesa source tree built for spirv_to_dxil")
-  set(_xe_mesa_dir "${XENIA_MESA_SOURCE_DIR}")
-  if(NOT EXISTS "${_xe_mesa_dir}/meson.build")
-    message(FATAL_ERROR
-      "spirv_to_dxil requires a Mesa tree at ${_xe_mesa_dir}. Run: "
-      "git submodule update --init third_party/mesa "
-      "(or set XENIA_MESA_SOURCE_DIR to your Mesa checkout).")
-  endif()
-  find_program(XE_MESON_EXECUTABLE meson)
-  find_program(XE_NINJA_EXECUTABLE ninja)
-  if(NOT XE_MESON_EXECUTABLE OR NOT XE_NINJA_EXECUTABLE)
-    message(FATAL_ERROR
-      "spirv_to_dxil needs meson>=1.4 and ninja on PATH (and the python mako "
-      "module). meson=${XE_MESON_EXECUTABLE} ninja=${XE_NINJA_EXECUTABLE}")
-  endif()
-
-  set(_xe_s2d_build "${CMAKE_BINARY_DIR}/third_party/mesa-build")
-  set(_xe_s2d_main "${_xe_s2d_build}/src/microsoft/spirv_to_dxil/libspirv_to_dxil.a")
-  # Dependency archives, in the layout meson emits under the build tree.
-  set(_xe_s2d_deps
-    "${_xe_s2d_build}/src/microsoft/compiler/libdxil_compiler.a"
-    "${_xe_s2d_build}/src/compiler/spirv/libvtn.a"
-    "${_xe_s2d_build}/src/compiler/nir/libnir.a"
-    "${_xe_s2d_build}/src/compiler/libcompiler.a"
-    "${_xe_s2d_build}/src/util/libmesa_util.a"
-    "${_xe_s2d_build}/src/util/libmesa_util_simd.a"
-    "${_xe_s2d_build}/src/c11/impl/libmesa_util_c11.a"
-    "${_xe_s2d_build}/src/util/blake3/libblake3.a")
-  # Windows has no system zlib, so meson builds the bundled wrap subproject.
-  # macOS finds the system zlib, so that archive is never emitted there.
-  if(WIN32)
-    list(APPEND _xe_s2d_deps "${_xe_s2d_build}/subprojects/zlib-1.3.1/libz.a")
-  endif()
-
-  # We only static-link the archives above; spirv_to_dxil is a both_libraries()
-  # target, so a full "meson compile" also links spirv_to_dxil.dll and builds
-  # the spirv2dxil.exe tool, neither of which we consume. Drive ninja against
-  # exactly the archive outputs instead (each pulls in its own objects and
-  # codegen), skipping the dll link and the exe. Ninja matches target names
-  # relative to the build dir, so strip the absolute prefix.
-  set(_xe_s2d_ninja_targets "")
-  foreach(_xe_ar IN LISTS _xe_s2d_main _xe_s2d_deps)
-    file(RELATIVE_PATH _xe_ar_rel "${_xe_s2d_build}" "${_xe_ar}")
-    list(APPEND _xe_s2d_ninja_targets "${_xe_ar_rel}")
-  endforeach()
-
-  # Meson takes [host_machine] from the build machine, so an off-arch target
-  # needs a cross file - which also drops its run-the-sanity-binary probe.
-  set(_xe_s2d_host_aarch64 FALSE)
-  if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64|arm64")
-    set(_xe_s2d_host_aarch64 TRUE)
-  endif()
-  set(_xe_s2d_cross FALSE)
-  if((XE_TARGET_AARCH64 AND NOT _xe_s2d_host_aarch64) OR
-     (_xe_s2d_host_aarch64 AND NOT XE_TARGET_AARCH64))
-    set(_xe_s2d_cross TRUE)
-  endif()
-  if(XE_TARGET_AARCH64)
-    set(_xe_s2d_cpu "aarch64")
-  else()
-    set(_xe_s2d_cpu "x86_64")
-  endif()
-
-  # Common meson feature toggles. MSVC also needs the CRT selector and a warning
-  # override; clang (macOS) rejects the MSVC /wd flag, so those are MSVC only.
-  set(_xe_s2d_meson_args
-    --default-library=static --buildtype=release
-    -Dspirv-to-dxil=true
-    # Mesa's SPIR-V disassembly debug output needs SPIRV-Tools, which the
-    # static link below doesn't include.
-    -Dspirv-tools=disabled
-    -Dgallium-drivers= -Dvulkan-drivers= -Dplatforms=
-    -Dglx=disabled -Degl=disabled -Dgbm=disabled
-    -Dopengl=false -Dgles1=disabled -Dgles2=disabled
-    -Dllvm=disabled -Dvideo-codecs=)
-  if(MSVC)
-    # /MD matches xenia's CRT; /wd4189 overrides mesa's /we4189: Release strips
-    # asserts, leaving assert-only locals that would trip the promoted warning.
-    list(APPEND _xe_s2d_meson_args
-      -Db_vscrt=md -Dc_args=/wd4189 -Dcpp_args=/wd4189)
-    if(_xe_s2d_cross)
-      set(_xe_s2d_cross_file
-        "${CMAKE_CURRENT_BINARY_DIR}/mesa-windows-cross-${_xe_s2d_cpu}.ini")
-      file(WRITE "${_xe_s2d_cross_file}"
-"[binaries]
-c = 'cl'
-cpp = 'cl'
-ar = 'lib'
-
-[host_machine]
-system = 'windows'
-cpu_family = '${_xe_s2d_cpu}'
-cpu = '${_xe_s2d_cpu}'
-endian = 'little'
-")
-      list(APPEND _xe_s2d_meson_args --cross-file "${_xe_s2d_cross_file}")
-    endif()
-  endif()
-  if(APPLE)
-    # Mesa's meson build sets no deployment target, so its objects get the SDK's
-    # and the linker warns about every one of them being newer than what the
-    # rest of the tree links against.
-    if(CMAKE_OSX_DEPLOYMENT_TARGET)
-      list(APPEND _xe_s2d_meson_args
-        "-Dc_args=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}"
-        "-Dcpp_args=-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
-    endif()
-
-    # Extend the Apple ar/ranlib "has no symbols" quieting we apply to CMake
-    # targets (root CMakeLists.txt) to meson's mesa build. Several util/nir
-    # sources compile to empty objects on macOS (futex is Linux-only,
-    # strndup/u_string/u_atomic/bitscan are libc or inline, nir_validate is
-    # NDEBUG-gated). Meson's rule is `ar csr ... && ranlib -c ...` and both
-    # steps warn. Meson hardcodes the `csr` args, so route ar through a wrapper
-    # that creates with `Scr` (capital S skips the symtab, keeping ar quiet) and
-    # override ranlib with -no_warning_for_no_symbols (it writes the symtab) via
-    # a native file - the same recipe as CMAKE_*_ARCHIVE_CREATE/FINISH. Written
-    # outside _xe_s2d_build, which configure wipes.
-    set(_xe_s2d_ar "${CMAKE_CURRENT_BINARY_DIR}/mesa-macos-ar.sh")
-    file(WRITE "${_xe_s2d_ar}" [=[#!/bin/sh
-# Create static archives with 'Scr' (capital S skips the symbol table, so Apple
-# ar stays quiet on zero-symbol objects); the ranlib step writes it afterward.
-# Pass meson's `ar --version` linker probe straight through for detection.
-case "$1" in
-  c*) shift; exec /usr/bin/ar Scr "$@" ;;
-  *) exec /usr/bin/ar "$@" ;;
-esac
-]=])
-    file(CHMOD "${_xe_s2d_ar}"
-      PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ WORLD_READ)
-    set(_xe_s2d_ar_ini
-      "ar = '${_xe_s2d_ar}'\nranlib = ['/usr/bin/ranlib', '-no_warning_for_no_symbols']\n")
-    set(_xe_s2d_native "${CMAKE_CURRENT_BINARY_DIR}/mesa-macos-native.ini")
-    file(WRITE "${_xe_s2d_native}" "[binaries]\n${_xe_s2d_ar_ini}")
-    list(APPEND _xe_s2d_meson_args --native-file "${_xe_s2d_native}")
-
-    if(_xe_s2d_cross)
-      # meson spells it aarch64, clang -arch spells it arm64.
-      string(REPLACE "aarch64" "arm64" _xe_s2d_clang_arch "${_xe_s2d_cpu}")
-      set(_xe_s2d_cross_file
-        "${CMAKE_CURRENT_BINARY_DIR}/mesa-macos-cross-${_xe_s2d_cpu}.ini")
-      file(WRITE "${_xe_s2d_cross_file}"
-"[binaries]
-c = ['${CMAKE_C_COMPILER}', '-arch', '${_xe_s2d_clang_arch}']
-cpp = ['${CMAKE_CXX_COMPILER}', '-arch', '${_xe_s2d_clang_arch}']
-objc = ['${CMAKE_C_COMPILER}', '-arch', '${_xe_s2d_clang_arch}']
-${_xe_s2d_ar_ini}
-[host_machine]
-system = 'darwin'
-cpu_family = '${_xe_s2d_cpu}'
-cpu = '${_xe_s2d_cpu}'
-endian = 'little'
-")
-      list(APPEND _xe_s2d_meson_args --cross-file "${_xe_s2d_cross_file}")
-    endif()
-  endif()
-
-  include(ExternalProject)
-  # Wipe then setup keeps the configure step idempotent across reconfigures.
-  ExternalProject_Add(mesa_spirv_to_dxil
-    SOURCE_DIR "${_xe_mesa_dir}"
-    CONFIGURE_COMMAND
-      "${CMAKE_COMMAND}" -E rm -rf "${_xe_s2d_build}"
-      COMMAND "${XE_MESON_EXECUTABLE}" setup "${_xe_s2d_build}" "${_xe_mesa_dir}"
-        ${_xe_s2d_meson_args}
-    BUILD_COMMAND "${XE_NINJA_EXECUTABLE}" -C "${_xe_s2d_build}"
-      ${_xe_s2d_ninja_targets}
-    INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${_xe_s2d_main}" ${_xe_s2d_deps}
-    # Editable source tree, so re-run ninja every build. It is incremental and
-    # cheap when nothing changed, and picks up local Mesa edits.
-    BUILD_ALWAYS ON
-    USES_TERMINAL_BUILD ON)
-
-  add_library(spirv_to_dxil STATIC IMPORTED GLOBAL)
-  add_dependencies(spirv_to_dxil mesa_spirv_to_dxil)
-  # synchronization/version are the only non-default system libs Mesa needs, and
-  # only on Windows (mesa's meson resolves both to nothing off Windows).
-  set(_xe_s2d_link ${_xe_s2d_deps})
-  if(WIN32)
-    list(APPEND _xe_s2d_link synchronization version)
-  endif()
-  set_target_properties(spirv_to_dxil PROPERTIES
-    IMPORTED_LOCATION "${_xe_s2d_main}"
-    INTERFACE_INCLUDE_DIRECTORIES
-      "${_xe_mesa_dir}/src/microsoft/spirv_to_dxil;${_xe_mesa_dir}/src/microsoft/compiler"
-    INTERFACE_LINK_LIBRARIES "${_xe_s2d_link}")
-  # Multi-Config evaluates every config, so point each at the same archive.
-  foreach(_xe_cfg IN LISTS CMAKE_CONFIGURATION_TYPES)
-    string(TOUPPER "${_xe_cfg}" _xe_cfg_u)
-    set_target_properties(spirv_to_dxil PROPERTIES
-      IMPORTED_LOCATION_${_xe_cfg_u} "${_xe_s2d_main}")
-  endforeach()
-endif()
-
-# ==============================================================================
-# Metal Shader Converter (Apple only — the DXIL -> AIR half of the Metal guest
-# shader path, taking the DXIL that spirv_to_dxil above produces)
-# ==============================================================================
-# Apache 2.0 but closed source, so it is downloaded rather than built. The
-# headers are vendored here; the dylib is mirrored as a release asset and
-# fetched by `./xenia-build.py msc` into .metal-shader-converter/, because
-# Apple's own download requires a developer login.
-if(APPLE)
-  set(_xe_msc_root "${CMAKE_CURRENT_SOURCE_DIR}/metal-shader-converter")
-  file(GLOB _xe_msc_found
-       "${PROJECT_SOURCE_DIR}/.metal-shader-converter/*/libmetalirconverter.dylib")
-  if(NOT _xe_msc_found)
-    message(FATAL_ERROR
-      "The Metal backend requires Apple's Metal Shader Converter. Run: "
-      "./xenia-build.py msc")
-  endif()
-  list(GET _xe_msc_found 0 _xe_msc_dylib)
-
-  add_library(xenia-third-party-metal-shader-converter SHARED IMPORTED GLOBAL)
-  # IR_RUNTIME_METALCPP makes metal_irconverter_runtime.h's inline helpers take
-  # metal-cpp types instead of Objective-C ones.
-  set_target_properties(xenia-third-party-metal-shader-converter PROPERTIES
-    IMPORTED_LOCATION "${_xe_msc_dylib}"
-    INTERFACE_INCLUDE_DIRECTORIES
-      "${_xe_msc_root}/include;${_xe_msc_root}/include/metal_irconverter;${_xe_msc_root}/include/metal_irconverter_runtime"
-    INTERFACE_COMPILE_DEFINITIONS "IR_RUNTIME_METALCPP")
-  # Multi-Config evaluates every config, so point each at the same dylib.
-  foreach(_xe_cfg IN LISTS CMAKE_CONFIGURATION_TYPES)
-    string(TOUPPER "${_xe_cfg}" _xe_cfg_u)
-    set_target_properties(xenia-third-party-metal-shader-converter PROPERTIES
-      IMPORTED_LOCATION_${_xe_cfg_u} "${_xe_msc_dylib}")
-  endforeach()
 endif()
 
 # ==============================================================================

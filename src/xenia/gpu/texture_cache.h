@@ -12,7 +12,6 @@
 
 #include <array>
 #include <filesystem>
-#include <deque>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +20,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "xenia/base/assert.h"
@@ -175,6 +175,16 @@ class TextureCache {
         GetValidTextureBinding(fetch_constant_index);
     return binding ? binding->integer_scale_bits : 0;
   }
+  // Guest width of the widest texture in the mask, as of the latest
+  // RequestTextures call, loaded scaled from color resolve data and at
+  // least 1.5 times as wide and as tall as width x height, or 0 if there's
+  // none. A draw of that size reading it downsamples it.
+  uint32_t GetWidestActiveScaledColorTextureLargerThan(
+      uint32_t fetch_constant_mask, uint32_t width, uint32_t height) const;
+  // Textures in the mask, as of the latest RequestTextures call, that are 2D,
+  // loaded scaled from resolve data, and width x height.
+  uint32_t GetActiveScaledTexturesSized(uint32_t fetch_constant_mask,
+                                        uint32_t width, uint32_t height) const;
   bool IsActiveTextureResolutionScaled(uint32_t fetch_constant_index) const {
     const TextureBinding* binding =
         GetValidTextureBinding(fetch_constant_index);
@@ -314,11 +324,6 @@ class TextureCache {
       return guest_layout().mips_total_extent_bytes;
     }
 
-    // For 3D-as-2D wrappers: the host texture is 2D but we need 3D tiling
-    // when loading from guest memory.
-    bool force_load_3d_tiling() const { return force_load_3d_tiling_; }
-    void SetForceLoad3DTiling(bool force) { force_load_3d_tiling_ = force; }
-
     uint64_t GetHostMemoryUsage() const { return host_memory_usage_; }
 
     uint64_t last_usage_submission_index() const {
@@ -339,27 +344,24 @@ class TextureCache {
     bool mips_outdated_lockless() const { return mips_outdated_; }
     bool MakeUpToDateAndWatch(const global_unique_lock_type& global_lock);
 
+    // Whether the texels of the outdated base or mips can be compared with the
+    // loaded ones. That takes texels loaded from the guest memory with nothing
+    // the GPU wrote among them.
+    bool IsContentComparable(const global_unique_lock_type& global_lock,
+                             bool is_mips) const;
+    // Returns whether the outdated base or mips need loading. Writes to their
+    // pages that leave the texels as loaded, as in a game keeping other data in
+    // the padding of small mips, need none. Call for each outdated part once
+    // its range is requested from the shared memory. No other range may be
+    // requested between that and the load.
+    bool PrepareContentLoad(bool is_mips, bool comparable);
+
     void WatchCallback(const global_unique_lock_type& global_lock, bool is_mip);
 
     // Kiwi360 measurement: why the next load happens. Written under the global
     // lock by the watch callback, read by the command processor when loading.
     bool kiwi_loaded_once = false;
     bool kiwi_last_invalidation_by_gpu = false;
-
-    // Kiwi360: guest data hashes of the last load, to skip reloading after a
-    // CPU write to the texture's pages that left its bytes unchanged (page
-    // granular watches fire for writes to other data sharing the pages).
-    // Valid only if no GPU write to the range could still have been pending
-    // when hashing - the CPU wouldn't have seen it yet.
-    uint64_t kiwi_base_hash = 0;
-    uint64_t kiwi_mips_hash = 0;
-    bool kiwi_base_hash_valid = false;
-    bool kiwi_mips_hash_valid = false;
-    // SharedMemory::kiwi_gpu_write_seq() when last loaded.
-    uint64_t kiwi_load_gpu_write_seq = 0;
-    bool kiwi_gpu_invalidated_since_load = false;
-    // Marks outdated again, removing the watches (under the global lock).
-    void KiwiMarkOutdated(const global_unique_lock_type& global_lock);
 
     // For LRU caching - updates the last usage frame and moves the texture to
     // the end of the usage queue. Must be called any time the texture is
@@ -370,11 +372,7 @@ class TextureCache {
     void LogAction(const char* action) const;
 
    protected:
-    // track_usage: if false, the texture won't be added to the LRU tracking
-    // list. Use this for wrapper textures that shouldn't participate in cache
-    // eviction (like texture_3d_as_2d_ wrappers).
-    explicit Texture(TextureCache& texture_cache, const TextureKey& key,
-                     bool track_usage = true);
+    explicit Texture(TextureCache& texture_cache, const TextureKey& key);
 
     void SetHostMemoryUsage(uint64_t new_host_memory_usage) {
       texture_cache_.UpdateTexturesTotalHostMemoryUsage(new_host_memory_usage,
@@ -395,13 +393,6 @@ class TextureCache {
     uint64_t last_usage_time_;
     Texture* used_previous_;
     Texture* used_next_;
-    // Whether this texture is in the usage tracking list (for LRU eviction).
-    // Set to false via constructor for wrapper textures.
-    bool in_usage_list_;
-
-    // For 3D-as-2D wrappers: use 3D tiling when loading even though the host
-    // texture is 2D.
-    bool force_load_3d_tiling_ = false;
 
     // These are to be accessed within the global critical region to synchronize
     // with shared memory.
@@ -412,6 +403,28 @@ class TextureCache {
     // Watch handles for the memory ranges.
     SharedMemory::WatchHandle base_watch_handle_ = nullptr;
     SharedMemory::WatchHandle mips_watch_handle_ = nullptr;
+
+    // Byte ranges holding the texels, relative to the base or the mip address.
+    // None for a layout that is not compared, tiled 3D or of too many pieces.
+    using ContentRuns = std::vector<std::pair<uint32_t, uint32_t>>;
+    void GetContentRuns(bool is_mips, ContentRuns& runs_out) const;
+    struct ContentState {
+      // Built for the first comparison.
+      ContentRuns runs;
+      bool are_runs_built = false;
+      // Hash of the texels as loaded.
+      uint64_t hash = 0;
+      // Hash of the texels being loaded, becomes the hash once they are
+      // watched.
+      uint64_t hash_pending = 0;
+      // SharedMemory::gpu_write_count when last made up to date.
+      uint64_t gpu_write_count = 0;
+      bool loaded = false;
+      bool is_hash_valid = false;
+      bool is_hash_pending = false;
+    };
+    // For the base and the mips. Used only by the thread loading the textures.
+    ContentState content_[2];
   };
 
   // Rules of data access in load shaders:
@@ -585,6 +598,7 @@ class TextureCache {
     TextureKey key;
     // Packed integer scale, 6 bits per component.
     // Bit 24 for normalized values.
+    // Bit 27 for texture_util::IsPossiblyTiledNoise with resolution scaling.
     uint32_t integer_scale_bits;
     // Destination swizzle merged with guest to host format swizzle.
     uint32_t host_swizzle;
@@ -742,17 +756,9 @@ class TextureCache {
   bool LoadTextureData(Texture& texture);
   void LoadTexturesData(Texture** textures, uint32_t n_textures);
   static bool KiwiShouldSkipLoad(const Texture& texture);
-
-  // Kiwi360: unchanged reload skipping (see Texture::kiwi_base_hash).
-  // Returns true if it took care of the outdated parts: either they were
-  // unchanged, or they were reloaded here; the texture is up to date and
-  // watched either way.
-  bool KiwiReuseIfUnchanged(Texture& texture, bool base, bool mips);
-  // Records the hashes after a regular load.
-  void KiwiRecordLoadedHashes(Texture& texture, bool base, bool mips);
-  // SharedMemory::kiwi_gpu_write_seq() at the start of each submission not
-  // known to be completed: writes after the front one may still be pending.
-  std::deque<std::pair<uint64_t, uint64_t>> kiwi_submission_gpu_write_seqs_;
+  // Kiwi360 stats: counts a texel comparison of an outdated base or mips as
+  // unchanged (load skipped) or changed.
+  static void KiwiCountContentCompare(bool comparable, bool load);
   static void KiwiRecordLoad(const TextureKey& key, uint32_t base_bytes,
                              uint32_t mips_bytes, bool loaded_once,
                              bool last_invalidation_by_gpu);
@@ -789,6 +795,11 @@ class TextureCache {
   virtual void UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) {}
 
  private:
+  // The key of the texture, as of the latest RequestTextures call, if it's
+  // loaded scaled from resolve data.
+  const TextureKey* GetActiveScaledResolveTextureKey(
+      uint32_t fetch_constant_index) const;
+
   void UpdateTexturesTotalHostMemoryUsage(uint64_t add, uint64_t subtract);
 
   // Shared memory callback for texture data invalidation.
@@ -849,6 +860,11 @@ class TextureCache {
   // Clears the scaled marks of the pages, returning whether any was set. Under
   // global_critical_region_.
   bool UnmarkScaledResolvePages(uint32_t page_first, uint32_t page_last);
+  // Whether any page within the range was last written by a resolve at native
+  // resolution.
+  bool IsRangeNativeResolved(uint32_t start_unscaled, uint32_t length_unscaled);
+  // Under global_critical_region_.
+  void UnmarkNativeResolvePages(uint32_t page_first, uint32_t page_last);
 
   const RegisterFile& register_file_;
   SharedMemory& shared_memory_;
@@ -867,6 +883,9 @@ class TextureCache {
   // >> 12 for 4 KB pages, >> 5 for uint32_t level 1 bits, >> 6 for uint64_t
   // level 2 bits.
   uint64_t scaled_resolve_pages_l2_[SharedMemory::kBufferSize >> (12 + 5 + 6)];
+  // Bit vector of the 4 KB pages whose newest resolve was done at native
+  // resolution, so only shared memory holds it.
+  std::unique_ptr<uint32_t[]> native_resolve_pages_;
   // Pixel size log2 and sequence number of the resolve whose scaled data each
   // page contains.
   std::unique_ptr<uint8_t[]> scaled_resolve_page_pixel_sizes_log2_;

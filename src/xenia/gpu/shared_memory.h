@@ -10,7 +10,6 @@
 #ifndef XENIA_GPU_SHARED_MEMORY_H_
 #define XENIA_GPU_SHARED_MEMORY_H_
 
-#include <array>
 #include <cstdint>
 
 #include "xenia/memory.h"
@@ -27,6 +26,8 @@ class SharedMemory {
   static constexpr uint32_t kBufferSize = 1 << kBufferSizeLog2;
 
   virtual ~SharedMemory();
+
+  Memory& memory() const { return memory_; }
   // Call in the implementation-specific ClearCache.
   virtual void ClearCache();
   virtual void SetSystemPageBlocksValidWithGpuDataWritten();
@@ -93,6 +94,17 @@ class SharedMemory {
   // memory copy. Hold the global critical region if relying on this for state
   // transitions such as watch installation.
   bool IsRangeValid(uint32_t start, uint32_t length) const;
+  // Returns whether any page in the range holds data written on the GPU rather
+  // than copied from the guest memory. Hold the global critical region.
+  bool IsRangeGpuWritten(uint32_t start, uint32_t length) const;
+
+  // Number of GPU writes so far, for WasRangeWrittenByGpuSince.
+  uint64_t gpu_write_count() const { return gpu_write_count_; }
+  // Whether the GPU has written to any page in the range since
+  // gpu_write_count returned write_count. Also true if that was too many
+  // writes ago to tell.
+  bool WasRangeWrittenByGpuSince(uint64_t write_count, uint32_t start,
+                                 uint32_t length) const;
 
   void TryFindUploadRange(const uint32_t& block_first,
                           const uint32_t& block_last,
@@ -125,18 +137,6 @@ class SharedMemory {
   void RangeWrittenByGpu(uint32_t start, uint32_t length,
                          bool written_to_buffer = true);
 
-  // Kiwi360: a log of the ranges the GPU has been told to write (resolves,
-  // memory exports), numbered in recording order. With guest RAM shared with
-  // the GPU, the CPU sees such data only once the submission completes, so
-  // consumers comparing guest bytes must know whether a GPU write may still be
-  // pending or has happened since.
-  uint64_t kiwi_gpu_write_seq() const { return kiwi_gpu_write_seq_; }
-  // Whether a GPU write overlapping the range was recorded after `after_seq`.
-  // True as well if the log no longer goes back that far.
-  bool KiwiGpuWroteRangeSince(uint32_t start, uint32_t length,
-                              uint64_t after_seq) const;
-  // XXH3 of guest physical memory as the CPU sees it.
-  uint64_t KiwiHashGuestRange(uint32_t start, uint32_t length) const;
   // Guest physical memory as the CPU sees it (diagnostics).
   const uint8_t* KiwiGuestPointer(uint32_t address) const {
     return memory_.TranslatePhysical<const uint8_t*>(address);
@@ -156,8 +156,6 @@ class SharedMemory {
   // much).
   static constexpr uint32_t kHostGpuMemoryOptimalSparseAllocationLog2 = 22;
   static_assert(kHostGpuMemoryOptimalSparseAllocationLog2 <= kBufferSizeLog2);
-
-  Memory& memory() const { return memory_; }
 
   uint32_t page_size_log2() const { return page_size_log2_; }
 
@@ -220,15 +218,6 @@ class SharedMemory {
   uint32_t kiwi_request_end_ = 0;
   Memory& memory_;
 
-  struct KiwiGpuWrite {
-    uint32_t start;
-    uint32_t end;  // Exclusive.
-  };
-  static constexpr uint64_t kKiwiGpuWriteLogSize = 1024;
-  std::array<KiwiGpuWrite, kKiwiGpuWriteLogSize> kiwi_gpu_writes_;
-  uint64_t kiwi_gpu_write_seq_ = 0;
-  void KiwiRecordGpuWrite(uint32_t start, uint32_t length);
-
   // Log2 of invalidation granularity (the system page size, but the dependency
   // on it is not hard - the access callback takes a range as an argument, and
   // touched pages of the buffer of this size will be invalidated).
@@ -287,6 +276,15 @@ class SharedMemory {
   // Bitmap of dirty 64-entry chunks of valid_and_gpu_written, so localized GPU
   // writes only copy the chunks that changed.
   uint32_t dirty_blocks_ = 0;
+
+  // Page ranges of the most recent GPU writes.
+  static constexpr uint32_t kGpuWriteHistorySize = 4096;
+  std::pair<uint32_t, uint32_t> gpu_write_history_[kGpuWriteHistorySize];
+  uint64_t gpu_write_count_ = 0;
+  void RecordGpuWrite(uint32_t page_first, uint32_t page_last) {
+    gpu_write_history_[gpu_write_count_++ % kGpuWriteHistorySize] =
+        std::make_pair(page_first, page_last);
+  }
 
   unsigned num_system_page_flags_ = 0;
 

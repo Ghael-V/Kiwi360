@@ -47,13 +47,11 @@
   "occlusion_query",
   "occlusion_query_full_counters",
   "occlusion_query_viz",
-  "precise_interpolation",
   "readback_resolve",
   "readback_resolve_half_pixel_offset",
   "resolve_resolution_scale_fill_half_pixel_offset",
   "texture_point_snap",
   "use_fuzzy_alpha_epsilon",
-  "value_convert_7e3_8888_reuse",
   "anisotropic_override",
   "depth_transfer_not_equal_test",
   "spirv_fine_derivatives",
@@ -87,7 +85,6 @@
   "storage_request_timing"
  ],
  "risky": [
-  "render_target_path",
   "half_pixel_offset",
   "texture_cache_memory_limit_soft",
   "texture_cache_memory_limit_hard",
@@ -113,7 +110,6 @@
   "guest_scheduler_quantum_us",
   "guest_scheduler_spin_quanta",
   "apply_title_update",
-  "allow_avatar_initialization",
   "xma_decoder",
   "protect_zero",
   "media_type"
@@ -269,13 +265,6 @@
     "medium",
     "high",
     "realtime"
-   ]
-  },
-  "render_target_path": {
-   "type": "string",
-   "values": [
-    "performance",
-    "accuracy"
    ]
   },
   "xma_decoder": {

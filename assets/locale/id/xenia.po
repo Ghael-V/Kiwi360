@@ -1013,10 +1013,6 @@ msgstr "Hapus dari daftar"
 msgid "Remove this override"
 msgstr "Hapus penggantian ini"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Penggambaran:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1375,19 +1371,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "title %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll tidak ditemukan, diperlukan untuk shader Direct3D 12. Unduh sekarang (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll tidak ditemukan, diperlukan untuk Shader Model 6.6. Unduh sekarang (~35 MB) dan mulai ulang?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll tidak ditemukan, diperlukan untuk lapisan debug Direct3D 12. Unduh sekarang (~35 MB) dan mulai ulang?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Unduhan gagal. Periksa koneksi internet Anda dan coba lagi."
@@ -1408,22 +1391,13 @@ msgstr "Runtime Microsoft Visual C++ %u.%u.%u yang terpasang lebih lama dari %u.
 msgid "Failed to install the downloaded files."
 msgstr "Gagal memasang file yang diunduh."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "Runtime DirectX 12 Agility SDK terpasang, tetapi mulai ulang otomatis gagal. Mulai ulang Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Runtime Microsoft Visual C++ terpasang, tetapi mulai ulang otomatis gagal. Mulai ulang Xenia."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Lapisan debug Direct3D 12 terpasang, tetapi mulai ulang otomatis gagal. Mulai ulang Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll tidak ditemukan, diperlukan untuk backend grafis Vulkan. Unduh sekarang (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1982,3 +1956,128 @@ msgstr "Xbox Live: Tidak terhubung"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Tidak diaktifkan"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (tidak terhubung)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Mikrofon: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Mikrofon: %s (tidak terhubung)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Mikrofon: Tidak Ada"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Unduh"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Periksa Pembaruan…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Tidak dapat memeriksa pembaruan. Periksa koneksi internet Anda dan coba lagi."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Mengunduh Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Gagal memasang pembaruan."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "Pembaruan telah dipasang. Jalankan Xenia-edge lagi untuk menggunakannya."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Xenia-edge %s tersedia. Versi Anda %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s adalah versi terbaru."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Pembaruan Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Jangan tampilkan ini lagi"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Penggunaan Jaringan"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Untuk mendukung fitur multipemain online, Xenia Edge terhubung ke beberapa server publik di internet. Server ini disebut relai Nostr dan digunakan untuk membantu matchmaking guna menemukan pemain lain yang sedang online di setiap gim. Aplikasi ini juga menggunakannya untuk mengetahui gim mana yang pemainnya sedang online.\n"
+"\n"
+"Seperti server mana pun yang Anda hubungi, relai dapat melihat alamat IP Anda. Begitu pula pemain yang membuat sesi online dengan Anda, karena koneksi Live bersifat P2P. Sekadar memeriksa jumlah pemain yang online tidak menghubungkan Anda ke pemain lain.\n"
+"\n"
+"Skor dari game dengan papan peringkat Live diposting bersama gamertag Anda ke relai, tempat siapa pun dapat melihatnya.\n"
+"\n"
+"Untuk bermain hanya di jaringan lokal dan tidak terhubung ke server publik, aktifkan network_live_local_only. Untuk mematikan jaringan sepenuhnya, atur network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge tidak menyertakan pembaruan title apa pun atau tautan ke pembaruan tersebut. Aplikasi ini dapat memeriksa apakah XboxUnity (xboxunity.net), sebuah situs web komunitas, memiliki pembaruan untuk gim ini. Jika ditemukan, Anda dapat memilih untuk mengunduhnya, dan berkasnya berasal langsung dari XboxUnity.\n"
+"\n"
+"Fungsi ini disediakan demi kemudahan, sebaiknya selalu gunakan pembaruan title yang Anda peroleh dari konsol Anda sendiri. Jika Anda sudah memiliki pembaruan title tersebut, Anda dapat memasangnya dari file."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Headset"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Output: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Output: %s (tidak terhubung)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Output: Tidak Ada"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Suara"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Volume: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Hentikan title yang berjalan dan kembali ke Dasbor"

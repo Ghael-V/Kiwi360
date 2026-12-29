@@ -7,9 +7,9 @@
  ******************************************************************************
  */
 
-// Register range writes shared by the D3D12 and Vulkan command processors. A
-// run of registers is split where the ranges a backend tracks begin and end.
-// Each piece is byte-swapped into the register file in one copy.
+// Register range writes for the command processors. A run of registers is split
+// where the ranges a backend tracks begin and end. Each piece is byte-swapped
+// into the register file in one copy.
 //
 // Included into each backend's source file inside its namespace, with
 // COMMAND_PROCESSOR defined as the class and
@@ -161,6 +161,8 @@ void COMMAND_PROCESSOR::WritePossiblySpecialRegistersFromMem(
 
     expr |= (index == XE_GPU_REG_COHER_STATUS_HOST);
 
+    expr |= (index == XE_GPU_REG_CP_PERFMON_CNTL);
+
     expr |= ((index - XE_GPU_REG_DC_LUT_RW_INDEX) <=
              (XE_GPU_REG_DC_LUT_30_COLOR - XE_GPU_REG_DC_LUT_RW_INDEX));
 
@@ -216,7 +218,13 @@ XE_FORCEINLINE void COMMAND_PROCESSOR::WriteRegisterRangeFromMem_WithKnownBound(
 
   REFRESH_MSVC_RANGE();
 
-  DO_A_RANGE(0, XE_GPU_REG_SCRATCH_REG0, REGULAR_WRITE_CALLBACK);
+  DO_A_RANGE(0, XE_GPU_REG_CP_PERFMON_CNTL, REGULAR_WRITE_CALLBACK);
+  REFRESH_MSVC_RANGE();
+  DO_A_RANGE(XE_GPU_REG_CP_PERFMON_CNTL, XE_GPU_REG_CP_PERFMON_CNTL + 1,
+             SPECIAL_REG_RANGE_CALLBACK);
+  REFRESH_MSVC_RANGE();
+  DO_A_RANGE(XE_GPU_REG_CP_PERFMON_CNTL + 1, XE_GPU_REG_SCRATCH_REG0,
+             REGULAR_WRITE_CALLBACK);
   REFRESH_MSVC_RANGE();
   DO_A_RANGE(XE_GPU_REG_SCRATCH_REG0, XE_GPU_REG_DC_LUT_30_COLOR + 1,
              SPECIAL_REG_RANGE_CALLBACK);

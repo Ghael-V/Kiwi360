@@ -96,6 +96,9 @@ void COMMAND_PROCESSOR::ExecuteIndirectBuffer(uint32_t ptr,
     // chiplets l3
     reader_.BeginPrefetchedRead<swcache::PrefetchTag::Level2>(
         COMMAND_PROCESSOR::GetCurrentRingReadCount());
+    // Nothing is executed once the worker is stopping. That cuts a
+    // WAIT_REG_MEM short and the commands after one rely on what it waited
+    // for.
     do {
       if (COMMAND_PROCESSOR::ExecutePacket()) {
         continue;
@@ -105,7 +108,7 @@ void COMMAND_PROCESSOR::ExecuteIndirectBuffer(uint32_t ptr,
         assert_always();
         break;
       }
-    } while (reader_.read_count());
+    } while (reader_.read_count() && worker_running_);
 
     trace_writer_.WriteIndirectBufferEnd();
     reader_ = old_reader;
@@ -1038,10 +1041,15 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
       if (wait >= 0x100) {
         PrepareForWait();
         if (cvars::guest_display_refresh_cap) {
-          // Fixed rate vblank mode. The guest's vblank callback may write what
-          // is polled, so it ends the wait early.
-          xe::threading::NanoWait(wait_reg_mem_event_.get(),
-                                  int64_t(wait / 0x100) * 1000000);
+          int64_t wait_ns = int64_t(wait / 0x100) * 1000000;
+          // The guest may write what is polled once a held-back signal is
+          // performed so the wait is for the submission the signal is held
+          // for. Without one the guest's vblank callback may write what is
+          // polled in the fixed rate vblank mode so it ends the wait early.
+          if (!COMMAND_PROCESSOR::AwaitHeldSignalWithTimeout(
+                  uint64_t(wait_ns))) {
+            xe::threading::NanoWait(wait_reg_mem_event_.get(), wait_ns);
+          }
         }
         // Unlimited vblank mode (guest_display_refresh_cap=false) - spin since
         // counter updates rapidly
@@ -1106,7 +1114,16 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_REG_TO_MEM(
   uint32_t reg_val;
 
   assert_true(reg_addr < RegisterFile::kRegisterCount);
-  reg_val = register_file_->values[reg_addr];
+  if (reg_addr >= XE_GPU_REG_RBBM_PERFCOUNTER0_LOW &&
+      reg_addr <= XE_GPU_REG_RBBM_PERFCOUNTER1_HI) {
+    // The same clock the CPU reads.
+    reg_val = graphics_system_->ReadPerfCounter(reg_addr);
+  } else if (reg_addr == XE_GPU_REG_PA_SC_VIZ_QUERY_STATUS_0 ||
+             reg_addr == XE_GPU_REG_PA_SC_VIZ_QUERY_STATUS_1) {
+    reg_val = ReadVIZQueryStatus(reg_addr);
+  } else {
+    reg_val = register_file_->values[reg_addr];
+  }
 
   auto endianness = static_cast<xenos::Endian>(mem_addr & 0x3);
   mem_addr &= ~0x3;
@@ -1796,9 +1813,10 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_VIZ_QUERY(
   // https://www.google.com/patents/US20050195186
   // VIZ_QUERY (VIZ) is Xenos' GPU-side conditional rendering / predication
   // query mechanism. It's not actually an occlusion query like EVENT_WRITE_ZPD.
-  // There's no sample counts to return to the guest and no buffer that the CPU
-  // needs to read. Mercifully, VIZ has distinct BEGIN and END event types which
-  // clear the internal state of the scan converter.
+  // There's no sample counts to return to the guest, only each ID's visible bit
+  // in PA_SC_VIZ_QUERY_STATUS_0/1, which PM4_REG_TO_MEM can copy. Mercifully,
+  // VIZ has distinct BEGIN and END event types which clear the internal state
+  // of the scan converter.
   //
   // The scan converter tracks a state of 64 IDs, and geometry submissions
   // between BEGIN/END events update one of those IDs, and later draw packets
@@ -1806,9 +1824,8 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_VIZ_QUERY(
   // actually pretty similar to modern D3D12 predication or Vulkan conditional
   // rendering, except geometry can be killed by hi-Z before any later tests.
   //
-  // As a close-enough approximation, native occlusion queries are used for host
-  // RT and ZPass-like counting in-shader for interlock, and any passing sample
-  // is treated like a visible result.
+  // As a close-enough approximation, native occlusion queries are used, and any
+  // passing sample is treated like a visible result.
   assert_true(count == 1);
 
   uint32_t dword0 = reader_.ReadAndSwap<uint32_t>();
@@ -1885,6 +1902,7 @@ uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,
   const uint32_t writeback_stride =
       read_ptr_update_freq_ * uint32_t(sizeof(uint32_t));
   uint32_t remaining_at_writeback = remaining;
+  // Stops with the worker like ExecuteIndirectBuffer.
   do {
     if (!COMMAND_PROCESSOR::ExecutePacket()) {
       // This probably should be fatal - but we're going to continue anyways.
@@ -1912,7 +1930,7 @@ uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,
       }
       remaining_at_writeback = remaining;
     }
-  } while (remaining);
+  } while (remaining && worker_running_);
 
   COMMAND_PROCESSOR::OnPrimaryBufferEnd();
 

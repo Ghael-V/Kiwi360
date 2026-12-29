@@ -85,7 +85,5 @@ Files that come with Xenia and are not built into the Android app:
 | Path | License | What it is |
 |---|---|---|
 | `third_party/binutils` | GPL-3.0-or-later | Patches to GNU binutils for building the PowerPC test assembler on a desktop |
-| `third_party/dxbc` | AMD notice and RSA-MD | DXBC checksum for the Windows Direct3D 12 backend |
-| `third_party/metal-shader-converter` | Apache-2.0 | Apple's Metal shader converter headers, for macOS builds |
 | `third_party/clang-format` | Apache-2.0 WITH LLVM-exception | Code formatting scripts |
 | `assets/font`, `assets/system_font` | OFL-1.1 | Fonts of the desktop builds |

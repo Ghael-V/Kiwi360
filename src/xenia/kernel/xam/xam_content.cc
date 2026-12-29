@@ -29,8 +29,10 @@
 #include "xenia/kernel/xenumerator.h"
 #include "xenia/ui/imgui_dialog.h"
 #include "xenia/ui/imgui_drawer.h"
+#include "xenia/vfs/devices/disc_image_device.h"
 #include "xenia/vfs/devices/stfs_xbox.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
+#include "xenia/vfs/iso_metadata.h"
 #include "xenia/xbox.h"
 
 DEFINE_int32(
@@ -608,12 +610,7 @@ static void WriteOpenedContentData(uint32_t user_index,
                                    const std::string_view path,
                                    vfs::Entry* entry,
                                    XCONTENT_DATA_INTERNAL* data) {
-  std::unique_ptr<vfs::XContentContainerHeader> header;
-  vfs::File* file = nullptr;
-  if (entry->Open(vfs::FileAccess::kFileReadData, &file) == X_STATUS_SUCCESS) {
-    header = vfs::XContentContainerDevice::ReadContainerHeader(file);
-    file->Destroy();
-  }
+  auto header = vfs::XContentContainerDevice::ReadContainerHeader(entry);
   if (header && !header->content_header.is_magic_valid()) {
     header.reset();
   }
@@ -882,25 +879,23 @@ typedef struct {
 static_assert_size(X_SWAPDISC_ERROR_MESSAGE, 12);
 
 namespace {
-// Kiwi360: title ID and disc number from the execution info optional header
-// of a disc's default.xex (XEX2, big endian), to validate disc images that
-// aren't XContent containers.
-bool KiwiReadDiscExecutionInfo(vfs::VirtualFileSystem* filesystem,
-                               const std::string& device_path,
-                               uint32_t& title_id_out,
-                               uint8_t& disc_number_out) {
+// Kiwi360: the execution info optional header of a disc's default.xex (XEX2,
+// big endian), to validate disc images that are neither XContent containers
+// nor ISOs, such as ZAR archives.
+std::optional<vfs::XexMetadata> KiwiReadDiscExecutionInfo(
+    vfs::VirtualFileSystem* filesystem, const std::string& device_path) {
   vfs::Entry* entry = filesystem->ResolvePath(device_path + "\\default.xex");
   vfs::File* file = nullptr;
   if (!entry ||
       entry->Open(xe::filesystem::FileAccess::kFileReadData, &file) !=
           X_STATUS_SUCCESS ||
       !file) {
-    return false;
+    return std::nullopt;
   }
   // The optional headers precede the PE image and are small.
   std::vector<uint8_t> header(64 * 1024);
   size_t bytes_read = 0;
-  bool result = false;
+  std::optional<vfs::XexMetadata> result;
   if (file->ReadSync(header, 0, &bytes_read) == X_STATUS_SUCCESS &&
       bytes_read >= 24) {
     header.resize(bytes_read);
@@ -922,9 +917,11 @@ bool KiwiReadDiscExecutionInfo(vfs::VirtualFileSystem* filesystem,
         // executable_table, disc_number, disc_count.
         size_t info = be32(key_offset + 4);
         if (info + 24 <= header.size()) {
-          title_id_out = be32(info + 12);
-          disc_number_out = header[info + 18];
-          result = true;
+          result.emplace();
+          result->media_id = be32(info);
+          result->title_id = be32(info + 12);
+          result->disc_number = header[info + 18];
+          result->disc_count = header[info + 19];
         }
         break;
       }
@@ -1021,110 +1018,28 @@ dword_result_t XamSwapDisc_entry(
       continue;  // Ask again
     }
 
-    // Try to cast to XContentContainerDevice to access disc metadata
-    auto* container_device =
-        dynamic_cast<vfs::XContentContainerDevice*>(device);
-    if (container_device) {
-      const auto* header = container_device->GetContainerHeader();
-      if (header) {
+    std::optional<vfs::XexMetadata> disc;
+    if (auto* container_device =
+            dynamic_cast<vfs::XContentContainerDevice*>(device)) {
+      if (const auto* header = container_device->GetContainerHeader()) {
         const auto& exec_info = header->content_metadata.execution_info;
-
-        // Validate disc number matches what was requested
-        if (exec_info.disc_number != disc_number) {
-          XELOGE(
-              "XamSwapDisc: Disc number mismatch! Requested disc {}, but "
-              "mounted disc is disc {}.",
-              uint32_t(disc_number), uint8_t(exec_info.disc_number));
-          filesystem->UnregisterDevice(mount_path);
-          error_dialog_message = fmt::format(
-              "ERROR: Wrong Disc!\n\n"
-              "Requested: Disc {}\n"
-              "Inserted: Disc {}\n\n"
-              "Please insert the correct disc.",
-              uint32_t(disc_number), uint8_t(exec_info.disc_number));
-          continue;  // Ask again
-        }
-
-        // Validate title ID matches
-        if (exec_info.title_id != info->title_id) {
-          XELOGE(
-              "XamSwapDisc: Title ID mismatch! Expected {:08X}, but mounted "
-              "disc has {:08X}.",
-              uint32_t(info->title_id), uint32_t(exec_info.title_id));
-          filesystem->UnregisterDevice(mount_path);
-          error_dialog_message = fmt::format(
-              "ERROR: Wrong Game!\n\n"
-              "This disc does not belong to the current game.\n\n"
-              "Expected Title ID: {:08X}\n"
-              "Inserted Title ID: {:08X}\n\n"
-              "Please insert the correct disc.",
-              uint32_t(info->title_id), uint32_t(exec_info.title_id));
-          continue;  // Ask again
-        }
-
-        // Validate disc count matches
-        if (exec_info.disc_count != info->disc_count) {
-          XELOGW(
-              "XamSwapDisc: Disc count mismatch! Expected {} discs, but "
-              "mounted disc indicates {} discs",
-              uint8_t(info->disc_count), uint8_t(exec_info.disc_count));
-        }
-
-        XELOGI(
-            "XamSwapDisc: Successfully validated and mounted disc {} of {} "
-            "(Title ID: {:08X}, Media ID: {:08X})",
-            uint8_t(exec_info.disc_number), uint8_t(exec_info.disc_count),
-            uint32_t(exec_info.title_id), uint32_t(exec_info.media_id));
-
-        kernel_state()->emulator()->set_current_disc_number(
-            exec_info.disc_number);
-
-        kernel_state()->emulator()->RecordDisc(info->title_id, new_disc_path);
-
-        // Update the host_path in loader_data so title restarts use the new
-        // disc
-        auto xam = kernel_state()->GetKernelModule<XamModule>("xam.xex");
-        if (xam) {
-          xam->loader_data().host_path = xe::path_to_utf8(new_disc_path);
-        }
-
-        // Notify UI of disc swap for title bar update
-        auto on_disc_swap = kernel_state()->emulator()->on_disc_swap();
-        if (on_disc_swap) {
-          on_disc_swap(exec_info.disc_number);
-        }
-
-        // Success - break out of the loop
-        break;
+        disc.emplace();
+        disc->title_id = exec_info.title_id;
+        disc->media_id = exec_info.media_id;
+        disc->disc_number = exec_info.disc_number;
+        disc->disc_count = exec_info.disc_count;
       }
-    } else {
-      uint32_t kiwi_title_id = 0;
-      uint8_t kiwi_disc_number = 0;
-      const bool kiwi_has_info = KiwiReadDiscExecutionInfo(
-          filesystem, mount_path, kiwi_title_id, kiwi_disc_number);
-      if (kiwi_has_info && (kiwi_title_id != info->title_id ||
-                            kiwi_disc_number != disc_number)) {
-        XELOGI(
-            "XamSwapDisc: Disc image is title {:08X} disc {}, requested "
-            "{:08X} disc {}",
-            kiwi_title_id, kiwi_disc_number, uint32_t(info->title_id),
-            uint32_t(disc_number));
-        filesystem->UnregisterDevice(mount_path);
-        error_dialog_message = fmt::format(
-            "ERROR: Wrong Disc!\n\n"
-            "Requested: Disc {}\n\n"
-            "Please insert the correct disc.",
-            uint32_t(disc_number));
-        continue;  // Ask again
-      }
-      if (kiwi_has_info) {
-        XELOGI("XamSwapDisc: Disc image validated: title {:08X} disc {}",
-               kiwi_title_id, kiwi_disc_number);
-      } else {
-        XELOGW(
-            "XamSwapDisc: Mounted device is not an XContentContainerDevice, "
-            "skipping validation");
-      }
+    } else if (dynamic_cast<vfs::DiscImageDevice*>(device)) {
+      disc = vfs::ExtractIsoMetadata(new_disc_path);
+    }
+    if (!disc) {
+      disc = KiwiReadDiscExecutionInfo(filesystem, mount_path);
+    }
+
+    if (!disc) {
+      XELOGW(
+          "XamSwapDisc: Mounted disc has no executable info, skipping "
+          "validation");
 
       // Update the host_path in loader_data so title restarts use the new disc
       auto xam = kernel_state()->GetKernelModule<XamModule>("xam.xex");
@@ -1134,10 +1049,71 @@ dword_result_t XamSwapDisc_entry(
 
       kernel_state()->emulator()->set_current_disc_number(
           static_cast<uint8_t>(disc_number));
-
-      // For non-container devices, accept them (backward compatibility)
       break;
     }
+
+    // Validate disc number matches what was requested
+    if (disc->disc_number != disc_number) {
+      XELOGE(
+          "XamSwapDisc: Disc number mismatch! Requested disc {}, but "
+          "mounted disc is disc {}.",
+          uint32_t(disc_number), disc->disc_number);
+      filesystem->UnregisterDevice(mount_path);
+      error_dialog_message = fmt::format(
+          "ERROR: Wrong Disc!\n\n"
+          "Requested: Disc {}\n"
+          "Inserted: Disc {}\n\n"
+          "Please insert the correct disc.",
+          uint32_t(disc_number), disc->disc_number);
+      continue;  // Ask again
+    }
+
+    // Validate title ID matches
+    if (disc->title_id != info->title_id) {
+      XELOGE(
+          "XamSwapDisc: Title ID mismatch! Expected {:08X}, but mounted "
+          "disc has {:08X}.",
+          uint32_t(info->title_id), disc->title_id);
+      filesystem->UnregisterDevice(mount_path);
+      error_dialog_message = fmt::format(
+          "ERROR: Wrong Game!\n\n"
+          "This disc does not belong to the current game.\n\n"
+          "Expected Title ID: {:08X}\n"
+          "Inserted Title ID: {:08X}\n\n"
+          "Please insert the correct disc.",
+          uint32_t(info->title_id), disc->title_id);
+      continue;  // Ask again
+    }
+
+    // Validate disc count matches
+    if (disc->disc_count != info->disc_count) {
+      XELOGW(
+          "XamSwapDisc: Disc count mismatch! Expected {} discs, but "
+          "mounted disc indicates {} discs",
+          uint8_t(info->disc_count), disc->disc_count);
+    }
+
+    XELOGI(
+        "XamSwapDisc: Successfully validated and mounted disc {} of {} "
+        "(Title ID: {:08X}, Media ID: {:08X})",
+        disc->disc_number, disc->disc_count, disc->title_id, disc->media_id);
+
+    kernel_state()->emulator()->set_current_disc_number(disc->disc_number);
+
+    kernel_state()->emulator()->RecordDisc(info->title_id, new_disc_path);
+
+    // Update the host_path in loader_data so title restarts use the new disc
+    auto xam = kernel_state()->GetKernelModule<XamModule>("xam.xex");
+    if (xam) {
+      xam->loader_data().host_path = xe::path_to_utf8(new_disc_path);
+    }
+
+    // Notify UI of disc swap for title bar update
+    auto on_disc_swap = kernel_state()->emulator()->on_disc_swap();
+    if (on_disc_swap) {
+      on_disc_swap(disc->disc_number);
+    }
+    break;
   }
 
   completion_event();

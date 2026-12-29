@@ -177,8 +177,8 @@ class XSocket : public XObject {
                N_XSOCKADDR_IN* from, uint32_t* from_len);
   int SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* to,
              uint32_t to_len);
-  // Receives one datagram across |buffers|. An |overlapped| receive (System
-  // Link only) pends until the I/O thread completes it.
+  // Receives one datagram across |buffers|. An |overlapped| receive (datagram
+  // sockets only) pends until the I/O thread completes it.
   int WSARecvFrom(std::vector<std::span<uint8_t>> buffers, uint32_t flags,
                   XSOCKADDR_IN* from, xe::be<uint32_t>* from_len,
                   XWSAOVERLAPPED* overlapped);
@@ -239,6 +239,9 @@ class XSocket : public XObject {
   // A blocking send returns once all of |buf| is queued.
   int StreamSend(const uint8_t* buf, uint32_t buf_len);
   X_STATUS StreamConnect(net::Endpoint destination);
+  // Swaps the XNet stream for a host socket to reach a title server. Returns
+  // false and keeps the stream if the host socket can't be opened.
+  bool LeaveXNet();
   object_ref<XSocket> StreamAccept(N_XSOCKADDR* name, int* name_len);
   X_STATUS StreamGetOption(uint32_t level, uint32_t optname, void* optval_ptr,
                            uint32_t* optlen);
@@ -316,6 +319,8 @@ class XSocket : public XObject {
   uint16_t linger_on_ = 0;
   uint16_t linger_seconds_ = 60;
   bool no_delay_ = false;
+  bool reuse_address_ = false;
+  bool exclusive_address_ = false;
   uint8_t ip_ttl_ = 64;
   uint8_t ip_dscp_ = 0;
   std::vector<uint32_t> multicast_groups_;
@@ -340,14 +345,20 @@ class XSocket : public XObject {
   bool on_xnet_ = false;
   std::unique_ptr<net::XNetPort> xnet_port_;
   std::unique_ptr<net::XNetStream> xnet_stream_;
+  // The stream LeaveXNet replaced. Kept until destruction because calls on
+  // other threads may still be using the stream.
+  std::unique_ptr<net::XNetStream> left_xnet_stream_;
   // Set by shutdown(SD_RECEIVE or SD_BOTH). Receives fail with WSAESHUTDOWN.
   std::atomic<bool> receive_shutdown_{false};
-  // Overlapped receives, shared with the port's ready callback that completes
-  // them on the I/O thread.
+  // Overlapped receives, shared with the port's ready callback or the host
+  // socket's wait that completes them on the I/O thread.
   struct OverlappedReceives;
   std::shared_ptr<OverlappedReceives> overlapped_receives_;
   // Set by connect(), where send() goes.
   std::optional<net::Endpoint> xnet_peer_;
+  // The title server address passed to connect(). getpeername reports this
+  // instead of the server's real address.
+  std::optional<uint32_t> title_server_;
 };
 
 }  // namespace kernel

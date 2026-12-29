@@ -43,7 +43,6 @@ enum class GPUSetting {
   MemexportEnable,
   MemexportAwaitPixelExports,
   MemexportAwaitVertexExports,
-  OcclusionQueryVIZ,
 };
 
 // Occlusion queries - ZPD report mode.
@@ -62,7 +61,7 @@ bool GetGPUSetting(GPUSetting setting);
 // backend can hold them.
 bool IsMemexportAwaited(bool used_vertex, bool used_pixel);
 
-// Shared pool capacity for D3D12 and Vulkan.
+// Host query pool capacity.
 constexpr uint32_t kQueryPoolCapacity = 8192;
 
 // Contiguous range of query indices for batched resolve/copy operations.
@@ -202,7 +201,7 @@ class CommandProcessor {
       const std::filesystem::path& cache_root, uint32_t title_id, bool blocking,
       std::function<void()> completion_callback = nullptr);
 
-  virtual void RequestFrameTrace(const std::filesystem::path& root_path);
+  void RequestFrameTrace(const std::filesystem::path& root_path);
   // Sets the frame numbers to capture as frame traces, counted by the swaps
   // before them. Must be called before Initialize.
   void SetTraceFrameNumbers(const std::filesystem::path& root_path,
@@ -226,6 +225,22 @@ class CommandProcessor {
   }
   virtual void TracePlaybackWroteMemory(uint32_t base_ptr, uint32_t length) = 0;
 
+  // Totals of the work given to the host GPU since initialization.
+  struct HostGpuTotals {
+    // Time the GPU spent on the submissions.
+    uint64_t busy_ns = 0;
+    uint64_t submissions = 0;
+    // Submissions with their time missing from busy_ns.
+    uint64_t untimed_submissions = 0;
+    uint64_t render_passes = 0;
+    // Guest pipelines created.
+    uint64_t pipelines = 0;
+  };
+  // Waits for the GPU work so far and gets the totals including it, on the
+  // command processor thread. Returns false if the work didn't complete or the
+  // GPU can't time it.
+  virtual bool AwaitHostGpuTotals(HostGpuTotals& totals_out) { return false; }
+
   // Shadowed by backends that route memory export through guest RAM (see
   // command_processor_memexport.inc). A no-op where export output never
   // reaches the CPU.
@@ -246,7 +261,11 @@ class CommandProcessor {
       const reg::DC_LUT_30_COLOR* new_gamma_ramp_256_entry_table,
       const reg::DC_LUT_PWL_DATA* new_gamma_ramp_pwl_rgb,
       uint32_t new_gamma_ramp_rw_component);
-  virtual void RestoreEdramSnapshot(const void* snapshot) = 0;
+  // DC_LUT_AUTOFILL: fills the 256-entry table's channels that the
+  // DC_LUT_WRITE_EN_MASK value enables with the linear ramp.
+  void AutofillGammaRamp256EntryTable(uint32_t write_enable_mask);
+  virtual void RestoreEdramSnapshot(const void* snapshot,
+                                    size_t size_bytes) = 0;
 
   void InitializeRingBuffer(uint32_t ptr, uint32_t size_log2);
   void EnableReadPointerWriteBack(uint32_t ptr, uint32_t block_size_log2);
@@ -288,15 +307,14 @@ class CommandProcessor {
     return (uint64_t(address) << 32) | uint64_t(length);
   }
 
-  // Constants for the shared resolve-downscale compute shader (used by the
-  // D3D12 and Vulkan backends to downscale a scaled resolve back to 1x).
+  // Constants for the resolve-downscale compute shader, which downscales a
+  // scaled resolve back to 1x.
   struct ResolveDownscaleConstants {
     uint32_t scale_x;          // 1 to kMaxDrawResolutionScaleAlongAxis
     uint32_t scale_y;          // 1 to kMaxDrawResolutionScaleAlongAxis
     uint32_t pixel_size_log2;  // 0=8bit, 1=16bit, 2=32bit, 3=64bit
     uint32_t chunk_count;      // Number of 1 KB chunks of 1x data to write
-    // Byte offset into the source buffer. On D3D12 this is 0 (the offset is
-    // baked into the source SRV); on Vulkan it is the real byte offset.
+    // Byte offset into the source buffer.
     uint32_t source_offset_bytes;
     // When non-zero, apply half-pixel offset correction by sampling from
     // (scale/2, scale/2) within each scaled block instead of (0, 0).
@@ -399,6 +417,12 @@ class CommandProcessor {
   // Waits for a submission held-back signals wait for, ending it first if it is
   // still being recorded.
   virtual void AwaitSubmissionForHeldSignals(uint64_t submission) {}
+  // Waits for an ended submission that held-back signals wait for, for no
+  // longer than the timeout. Returns false if the backend couldn't wait.
+  virtual bool AwaitSubmissionForHeldSignalsWithTimeout(uint64_t submission,
+                                                        uint64_t timeout_ns) {
+    return false;
+  }
 
   // Fences and interrupts, which the guest takes as the GPU being past the
   // commands before them. One is held back until export output ahead of it is
@@ -417,6 +441,10 @@ class CommandProcessor {
   // Performs held-back signals up to the last one writing physical_address,
   // waiting for the GPU so the command processor can read it.
   void AwaitHeldSignalsWriting(uint32_t physical_address);
+  // Waits for the submission of the first held-back signal for no longer than
+  // the timeout and performs the signals whose submission has completed.
+  // Returns false if no signal is held or the backend couldn't wait.
+  bool AwaitHeldSignalWithTimeout(uint64_t timeout_ns);
   // Waits for export output and performs all held-back signals.
   void AwaitHeldSignalsAndMemexport();
 
@@ -612,6 +640,10 @@ class CommandProcessor {
   void OnVIZSurveyDraw(bool measured);
   // Backend reports a resolved segment here.
   void OnVIZQueryResolved(uint32_t id, uint64_t generation, bool visible);
+  // PA_SC_VIZ_QUERY_STATUS_0/1: a query's end sets or clears its bit.
+  void WriteVIZQueryStatus(uint32_t id, bool visible);
+  // The status word as the CP copies it, once its ended queries resolve.
+  uint32_t ReadVIZQueryStatus(uint32_t index);
   // Whether a draw with a VIZ token runs. If it does, viz_draw_predicate_
   // is set when the backend has to predicate it. Memexport and copy draws
   // pass through untouched, since a cull or a predicate would lose their side
@@ -672,7 +704,7 @@ class CommandProcessor {
   }
   virtual bool IssueCopy() { return false; }
 
-  // Debug marker stubs for base class (overridden by D3D12/Vulkan backends).
+  // Debug marker stubs for base class (overridden by the Vulkan backend).
   bool debug_markers_enabled() const { return false; }
   void PushDebugMarker(const char* format, ...) {}
   void PopDebugMarker() {}

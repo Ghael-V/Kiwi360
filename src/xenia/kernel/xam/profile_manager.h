@@ -108,6 +108,9 @@ class ProfileManager {
   UserProfile* GetProfile(const uint64_t xuid) const;
   UserProfile* GetProfile(const uint8_t user_index) const;
   UserProfile* GetProfileLive(const uint64_t xuid) const;
+  // A copy of a profile that isn't signed in, with its settings for |title_id|.
+  std::unique_ptr<UserProfile> LoadSignedOutProfile(const uint64_t xuid,
+                                                    const uint32_t title_id);
   uint8_t GetUserIndexAssignedToProfile(const uint64_t xuid) const;
   uint8_t GetUserIndexAssignedToLiveProfile(const uint64_t xuid_online) const;
 
@@ -125,6 +128,8 @@ class ProfileManager {
   }
   bool IsAnyProfileSignedIn() const { return !logged_profiles_.empty(); }
 
+  // The folder of the profile's own files.
+  std::filesystem::path GetProfilePath(const uint64_t xuid) const;
   std::filesystem::path GetProfileContentPath(
       const uint64_t xuid, const uint32_t title_id = -1,
       const XContentType content_type = XContentType::kInvalid) const;
@@ -146,7 +151,6 @@ class ProfileManager {
   bool WriteAccount(const uint64_t xuid, const X_XAMACCOUNTINFO* account);
   bool SetLiveDefaults(X_XAMACCOUNTINFO* account) const;
 
-  std::filesystem::path GetProfilePath(const uint64_t xuid) const;
   std::filesystem::path GetProfilePath(const std::string xuid) const;
 
   std::vector<uint64_t> FindProfiles() const;

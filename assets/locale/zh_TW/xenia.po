@@ -1009,10 +1009,6 @@ msgstr "從清單移除"
 msgid "Remove this override"
 msgstr "移除此覆寫"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "渲染:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1366,19 +1362,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "遊戲 %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "找不到 dxil.dll，Direct3D 12 著色器需要它。立即下載 (~26 MB)？"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "找不到 D3D12Core.dll，Shader Model 6.6 需要它。立即下載 (~35 MB) 並重新啟動？"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "找不到 D3D12SDKLayers.dll，Direct3D 12 偵錯層需要它。立即下載 (~35 MB) 並重新啟動？"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "下載失敗。請檢查網路連線後重試。"
@@ -1399,22 +1382,13 @@ msgstr "已安裝的 Microsoft Visual C++ 執行階段 %u.%u.%u 低於此 Xenia 
 msgid "Failed to install the downloaded files."
 msgstr "無法安裝下載的檔案。"
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "已安裝 DirectX 12 Agility SDK 執行階段，但無法自動重新啟動。請重新啟動 Xenia。"
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "已安裝 Microsoft Visual C++ 執行階段，但無法自動重新啟動。請重新啟動 Xenia。"
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "已安裝 Direct3D 12 偵錯層，但無法自動重新啟動。請重新啟動 Xenia。"
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "找不到 vulkan-1.dll，Vulkan 圖形後端需要它。立即下載 (~20 MB)？"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1973,3 +1947,128 @@ msgstr "Xbox Live: 未連線"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: 未啟用"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (未連接)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "麥克風"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "麥克風: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "麥克風: %s (未連接)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "麥克風: 無"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "下載(&D)"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "檢查更新…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "無法檢查更新。請檢查網路連線後重試。"
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "正在下載 Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "無法安裝更新。"
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "更新已安裝。請重新啟動 Xenia-edge 以使用新版本。"
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Xenia-edge %s 現已推出。目前版本為 %s。"
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s 是最新版本。"
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Xenia-edge 更新"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "不再顯示此訊息"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "網路使用"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"為支援線上多人遊戲功能，Xenia Edge 會連線到網際網路上的多個公用伺服器。這些伺服器稱為 Nostr 中繼，用於協助配對，以便在每個遊戲中找到其他線上玩家。應用程式也會透過它們識別目前有玩家在線上的遊戲。\n"
+"\n"
+"與您連線的任何伺服器一樣，中繼可以看到您的 IP 位址。由於 Live 連線採用 P2P 方式，與您建立線上遊戲階段的玩家也可以看到。僅查看線上玩家人數不會連線到其他玩家。\n"
+"\n"
+"支援 Live 排行榜的遊戲會將得分連同您的玩家標籤一起發佈到中繼，任何人都可以看到。\n"
+"\n"
+"若要僅在區域網路上遊玩而不連線到公用伺服器，請開啟 network_live_local_only。若要完全關閉網路功能，請設定 network_transport = \"off\"。"
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge 不包含任何遊戲更新，也不包含指向它們的連結。它可以檢查社群網站 XboxUnity (xboxunity.net) 是否有此遊戲的更新。如果找到，您可以選擇下載，檔案直接來自 XboxUnity。\n"
+"\n"
+"此功能僅為方便使用而提供，建議您一律使用從自己的主機取得的遊戲更新。如果您已有遊戲更新，可以從檔案安裝。"
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "耳麥"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "輸出: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "輸出: %s (未連接)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "輸出: 無"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "語音(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "音量: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "停止當前遊戲並返回 Xbox 設定畫面"

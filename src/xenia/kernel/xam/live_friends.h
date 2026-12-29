@@ -73,6 +73,8 @@ struct LiveFriend {
   uint32_t state = 0;
   net::KeyId session{};
   uint32_t title_id = 0;
+  // As net::presence::User's.
+  uint32_t game_title_id = 0;
   // FILETIME of the last change of state, title or session.
   uint64_t user_time = 0;
   net::KeyId invite_session{};
@@ -82,11 +84,20 @@ struct LiveFriend {
   std::vector<uint8_t> session_info;
   // What came with the friend's invite, sealed the same way.
   uint32_t invite_title_id = 0;
+  uint32_t invite_game_title_id = 0;
   std::vector<uint8_t> invite_session_info;
   std::u16string invite_text;
   // Offline only because this console stopped hearing the LAN.
   bool unheard = false;
+  // Heard on the LAN this run. Anyone else was only met in an internet session.
+  bool is_friend = false;
   bool operator==(const LiveFriend&) const = default;
+
+  // Whether the Friends page has them, which is where the invite of anyone
+  // still heard is answered.
+  bool listed() const {
+    return is_friend || (state & kFriendReceivedInvite && !unheard);
+  }
 };
 
 // An invite a local user accepted, or a friend's session they chose to join,
@@ -95,7 +106,9 @@ struct AcceptedInvite {
   // Zero for whoever is first signed in to Live when the title reads it.
   uint64_t invitee = 0;
   uint64_t inviter = 0;
+  // The title reads |title_id| and the game it runs takes the invite.
   uint32_t title_id = 0;
+  uint32_t game_title_id = 0;
   // Sealed by the title unless |open|.
   std::vector<uint8_t> session_info;
   bool from_game_invite = false;
@@ -109,6 +122,8 @@ struct AcceptedInvite {
 // join secret.
 struct JoinTicket {
   uint32_t title_id = 0;
+  // The game to run, as net::presence::User's.
+  uint32_t game_title_id = 0;
   // The online XUID of the user who hands it out.
   uint64_t host = 0;
   // XSESSION_INFO.
@@ -129,11 +144,13 @@ struct LiveParty {
   bool operator==(const LiveParty&) const = default;
 };
 
-// Everyone seen on the LAN this run, whom every local user counts as a
-// friend. Thread safe.
+// The users of other consoles heard this run. Every local user counts those
+// heard on the LAN as friends. Thread safe.
 class LiveFriends {
  public:
+  // What an update means to local users, nothing unless it's of a friend.
   struct Change {
+    // Became a friend.
     bool added = false;
     bool changed = false;
     // Online after being offline, or added, but not after this console only
@@ -144,17 +161,23 @@ class LiveFriends {
   // A user of another console appeared, changed or went offline at |now|, a
   // FILETIME. Offline friends stay listed. Invites between them and local
   // users end once they're in one of |own_sessions|, those local users are
-  // in.
+  // in. Being heard |on_lan| once makes a friend for the rest of the run.
   Change Update(const net::presence::User& user, bool online, uint64_t now,
-                std::span<const net::KeyId> own_sessions = {});
-  // Every friend went offline at |now|. Whether any was online.
+                std::span<const net::KeyId> own_sessions = {},
+                bool on_lan = true);
+  // Everyone went offline at |now|. Whether anyone was online.
   bool SetAllOffline(uint64_t now);
+  // Whether |xuid| is a friend.
   bool Contains(uint64_t xuid) const;
+  // How many the Friends page has online.
   size_t OnlineCount() const;
+  // A friend or anyone else heard.
   std::optional<LiveFriend> Find(uint64_t xuid) const;
-  // At most kFriendsLimit, in the order titles get them while |title_id|
-  // runs.
+  // At most kFriendsLimit friends, in the order titles get them while
+  // |title_id| runs.
   std::vector<LiveFriend> List(uint32_t title_id) const;
+  // Everyone heard, in the same order.
+  std::vector<LiveFriend> Everyone(uint32_t title_id) const;
 
   // A friend's invite arrived at |now|.
   void ReceiveInvite(const net::presence::Invite& invite, uint64_t now);
@@ -168,17 +191,18 @@ class LiveFriends {
 
   // Keeps what a local user accepted in place of what was there.
   void Accept(AcceptedInvite invite);
-  // The invite |invitee| accepted for |title_id| at most 15 minutes before
-  // |now|, or one for anyone, which goes out once.
+  // The invite |invitee| accepted for |game_title_id| at most 15 minutes
+  // before |now|, or one for anyone, which goes out once.
   std::optional<AcceptedInvite> TakeAccepted(uint64_t invitee,
-                                             uint32_t title_id, uint64_t now);
+                                             uint32_t game_title_id,
+                                             uint64_t now);
   // The invitee of such an invite not taken yet, zero for anyone.
-  std::optional<uint64_t> PendingAccepted(uint32_t title_id,
+  std::optional<uint64_t> PendingAccepted(uint32_t game_title_id,
                                           uint64_t now) const;
 
  private:
   static std::optional<uint64_t> PendingAccepted(const AcceptedInvite& invite,
-                                                 uint32_t title_id,
+                                                 uint32_t game_title_id,
                                                  uint64_t now);
 
   mutable std::mutex mutex_;

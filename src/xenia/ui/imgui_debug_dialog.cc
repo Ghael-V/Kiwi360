@@ -21,7 +21,6 @@
 #include "third_party/imgui/imgui.h"
 #include "xenia/app/emulator_window.h"
 #include "xenia/base/cvar.h"
-#include "xenia/base/platform.h"
 #include "xenia/base/profiling.h"
 #include "xenia/cpu/backend/backend.h"
 #include "xenia/cpu/processor.h"
@@ -31,28 +30,28 @@
 #include "xenia/ui/imgui_host_notification.h"
 
 DECLARE_int32(anisotropic_override);
+DECLARE_bool(texture_float16_byte_filter);
 DECLARE_bool(gpu_allow_invalid_fetch_constants);
-#if XE_PLATFORM_MAC
-DECLARE_bool(metal_3d_to_2d_texture);
-#endif  // XE_PLATFORM_MAC
 DECLARE_bool(half_pixel_offset);
 DECLARE_bool(depth_bias_shader_offset);
 DECLARE_bool(submit_on_primary_buffer_end);
 DECLARE_int32(occlusion_query_fake_lower_threshold);
 DECLARE_int32(occlusion_query_fake_upper_threshold);
+DECLARE_bool(occlusion_query_viz);
 DECLARE_string(occlusion_query);
 DECLARE_bool(present_letterbox);
 DECLARE_bool(draw_resolution_scaled_texture_offsets);
+DECLARE_bool(draw_resolution_native_distortion_lod);
+DECLARE_bool(draw_resolution_scaled_noise_textures);
+DECLARE_bool(draw_resolution_scale_learn_downsamples);
 DECLARE_bool(readback_resolve);
 DECLARE_bool(readback_resolve_half_pixel_offset);
 DECLARE_bool(resolve_resolution_scale_fill_half_pixel_offset);
 DECLARE_bool(use_fuzzy_alpha_epsilon);
-DECLARE_bool(precise_interpolation);
+DECLARE_bool(vulkan_precise_interpolation);
 DECLARE_bool(execute_unclipped_draw_vs_on_cpu);
-DECLARE_bool(execute_unclipped_draw_vs_on_cpu_for_psi_render_backend);
 DECLARE_bool(execute_unclipped_draw_vs_on_cpu_with_scissor);
 DECLARE_bool(mrt_edram_used_range_clamp_to_min);
-DECLARE_bool(value_convert_7e3_8888_reuse);
 DECLARE_bool(depth_float24_convert_in_pixel_shader);
 DECLARE_bool(depth_float24_round);
 DECLARE_bool(depth_transfer_not_equal_test);
@@ -85,10 +84,16 @@ namespace {
 
 std::string g_debug_settings_filter;
 
-constexpr float kFilterWidth = 250.0f;
-constexpr float kTextInputWidth = 80.0f;
+// Window size in multiples of the font size and window center as a fraction of
+// the display, kept across openings.
+ImVec2 g_debug_window_size(32.0f, 36.0f);
+ImVec2 g_debug_window_center(0.5f, 0.5f);
+
+// Widths in multiples of the font size.
+constexpr float kFilterWidth = 18.0f;
+constexpr float kTextInputWidth = 5.75f;
 constexpr float kComboWidth = kTextInputWidth;
-constexpr float kControlColumnWidth = 90.0f;
+constexpr float kControlColumnWidth = 6.5f;
 
 void FormatDouble(char* buffer, size_t buffer_size, double value) {
   std::snprintf(buffer, buffer_size, "%.8f", value);
@@ -155,7 +160,8 @@ bool OverrideCvarByName(const char* name, T value) {
   return true;
 }
 
-void RightAlignNextItem(float width) {
+void RightAlignNextItem(float width_in_font_sizes) {
+  float width = width_in_font_sizes * ImGui::GetFontSize();
   float cursor_x = ImGui::GetCursorPosX();
   float available_width = ImGui::GetContentRegionAvail().x;
   if (available_width > width) {
@@ -182,7 +188,7 @@ bool BeginSettingsTable(const char* id) {
   }
   ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthFixed,
-                          kControlColumnWidth);
+                          kControlColumnWidth * ImGui::GetFontSize());
   return true;
 }
 
@@ -197,7 +203,6 @@ void DrawLabelCell(const char* label, const char* suffix = nullptr) {
 
 struct BackendState {
   std::string label = "Unknown";
-  bool d3d12 = false;
   bool metal = false;
   bool vulkan = false;
 };
@@ -211,9 +216,7 @@ BackendState GetBackendState(app::EmulatorWindow* emulator_window) {
       auto graphics_system = emulator->graphics_system();
       if (graphics_system != nullptr) {
         state.label = graphics_system->name();
-        if (state.label == "D3D12") {
-          state.d3d12 = true;
-        } else if (state.label == "Vulkan") {
+        if (state.label == "Vulkan") {
           state.vulkan = true;
         } else if (state.label == "Metal") {
           state.metal = true;
@@ -294,10 +297,8 @@ void ImGuiDebugDialog::SyncTextBuffers() {
 
 void ImGuiDebugDialog::LoadCurrentSettings() {
   anisotropic_override_ = cvars::anisotropic_override;
+  texture_float16_byte_filter_ = cvars::texture_float16_byte_filter;
   gpu_allow_invalid_fetch_constants_ = cvars::gpu_allow_invalid_fetch_constants;
-#if XE_PLATFORM_MAC
-  metal_3d_to_2d_texture_ = cvars::metal_3d_to_2d_texture;
-#endif  // XE_PLATFORM_MAC
   half_pixel_offset_ = cvars::half_pixel_offset;
   depth_bias_shader_offset_ = cvars::depth_bias_shader_offset;
   submit_on_primary_buffer_end_ = cvars::submit_on_primary_buffer_end;
@@ -305,27 +306,31 @@ void ImGuiDebugDialog::LoadCurrentSettings() {
       cvars::occlusion_query_fake_lower_threshold;
   occlusion_query_fake_upper_threshold_ =
       cvars::occlusion_query_fake_upper_threshold;
+  occlusion_query_viz_ = cvars::occlusion_query_viz;
 
   present_letterbox_ = cvars::present_letterbox;
 
   readback_resolve_ = cvars::readback_resolve;
   draw_resolution_scaled_texture_offsets_ =
       cvars::draw_resolution_scaled_texture_offsets;
+  draw_resolution_native_distortion_lod_ =
+      cvars::draw_resolution_native_distortion_lod;
+  draw_resolution_scaled_noise_textures_ =
+      cvars::draw_resolution_scaled_noise_textures;
+  draw_resolution_scale_learn_downsamples_ =
+      cvars::draw_resolution_scale_learn_downsamples;
   readback_resolve_half_pixel_offset_ =
       cvars::readback_resolve_half_pixel_offset;
   resolve_resolution_scale_fill_half_pixel_offset_ =
       cvars::resolve_resolution_scale_fill_half_pixel_offset;
 
   use_fuzzy_alpha_epsilon_ = cvars::use_fuzzy_alpha_epsilon;
-  precise_interpolation_ = cvars::precise_interpolation;
+  vulkan_precise_interpolation_ = cvars::vulkan_precise_interpolation;
 
   execute_unclipped_draw_vs_on_cpu_ = cvars::execute_unclipped_draw_vs_on_cpu;
-  execute_unclipped_draw_vs_on_cpu_for_psi_render_backend_ =
-      cvars::execute_unclipped_draw_vs_on_cpu_for_psi_render_backend;
   execute_unclipped_draw_vs_on_cpu_with_scissor_ =
       cvars::execute_unclipped_draw_vs_on_cpu_with_scissor;
   mrt_edram_used_range_clamp_to_min_ = cvars::mrt_edram_used_range_clamp_to_min;
-  value_convert_7e3_8888_reuse_ = cvars::value_convert_7e3_8888_reuse;
 
   depth_float24_convert_in_pixel_shader_ =
       cvars::depth_float24_convert_in_pixel_shader;
@@ -566,10 +571,20 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 
-  // Center on screen
-  ImVec2 center = ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-  ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(450.0f, 500.0f), ImGuiCond_FirstUseEver);
+  // Follow the UI scale and the display size.
+  float font_size = ImGui::GetFontSize();
+  if (font_size != last_font_size_ ||
+      io.DisplaySize.x != last_display_size_.x ||
+      io.DisplaySize.y != last_display_size_.y) {
+    last_font_size_ = font_size;
+    last_display_size_ = io.DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * g_debug_window_center.x,
+                                   io.DisplaySize.y * g_debug_window_center.y),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(font_size * g_debug_window_size.x,
+                                    font_size * g_debug_window_size.y),
+                             ImGuiCond_Always);
+  }
 
   const char* anisotropic_labels[] = {"Auto (-1)", "Off (0)", "1x", "2x",
                                       "4x",        "8x",      "16x"};
@@ -605,32 +620,32 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
 
   bool show_common = AnyMatchesFilter({
       "anisotropic_override",
+      "texture_float16_byte_filter",
       "gpu_allow_invalid_fetch_constants",
-#if XE_PLATFORM_MAC
-      "metal_3d_to_2d_texture",
-#endif  // XE_PLATFORM_MAC
       "half_pixel_offset",
       "submit_on_primary_buffer_end",
       "occlusion_query_fake_lower_threshold",
       "occlusion_query_fake_upper_threshold",
+      "occlusion_query_viz",
   });
   bool show_display = AnyMatchesFilter({"present_letterbox"});
   bool show_scaling = AnyMatchesFilter({
       "readback_resolve",
       "draw_resolution_scaled_texture_offsets",
+      "draw_resolution_native_distortion_lod",
+      "draw_resolution_scaled_noise_textures",
+      "draw_resolution_scale_learn_downsamples",
       "readback_resolve_half_pixel_offset",
       "resolve_resolution_scale_fill_half_pixel_offset",
   });
   bool show_shader = AnyMatchesFilter({
       "use_fuzzy_alpha_epsilon",
-      "precise_interpolation",
+      "vulkan_precise_interpolation",
   });
   bool show_edram = AnyMatchesFilter({
       "execute_unclipped_draw_vs_on_cpu",
-      "execute_unclipped_draw_vs_on_cpu_for_psi_render_backend",
       "execute_unclipped_draw_vs_on_cpu_with_scissor",
       "mrt_edram_used_range_clamp_to_min",
-      "value_convert_7e3_8888_reuse",
   });
   bool show_memory = AnyMatchesFilter(
       {"clear_memory_page_state", "scribble_heap", "scribble_heap_value"});
@@ -671,6 +686,17 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
 
   bool is_open = true;
   if (ImGui::Begin("Debug Settings", &is_open, ImGuiWindowFlags_NoCollapse)) {
+    // Keep the user's resizing and moving for the next scale change.
+    if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f) {
+      ImVec2 window_pos = ImGui::GetWindowPos();
+      ImVec2 window_size = ImGui::GetWindowSize();
+      g_debug_window_size =
+          ImVec2(window_size.x / font_size, window_size.y / font_size);
+      g_debug_window_center =
+          ImVec2((window_pos.x + window_size.x * 0.5f) / io.DisplaySize.x,
+                 (window_pos.y + window_size.y * 0.5f) / io.DisplaySize.y);
+    }
+
     // Handle keyboard escape, F8, or gamepad B/Back
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
         ImGui::IsKeyPressed(ImGuiKey_F8) || ShouldCloseFromGamepad()) {
@@ -679,7 +705,7 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
 
     ImGui::TextUnformatted("Filter:");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(kFilterWidth);
+    ImGui::SetNextItemWidth(kFilterWidth * font_size);
     if (ImGui::InputText("##debug_settings_filter", filter_buffer_,
                          sizeof(filter_buffer_))) {
       g_debug_settings_filter = filter_buffer_;
@@ -715,6 +741,18 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
             ImGui::PopStyleColor(4);
           }
 
+          if (MatchesFilter("texture_float16_byte_filter")) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawLabelCell("texture_float16_byte_filter", "[Vulkan]");
+            ImGui::TableSetColumnIndex(1);
+            if (RightAlignedCheckbox("##texture_float16_byte_filter",
+                                     &texture_float16_byte_filter_)) {
+              ApplyBoolSetting("texture_float16_byte_filter",
+                               texture_float16_byte_filter_);
+            }
+          }
+
           if (MatchesFilter("gpu_allow_invalid_fetch_constants")) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -726,20 +764,6 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
                                gpu_allow_invalid_fetch_constants_);
             }
           }
-
-#if XE_PLATFORM_MAC
-          if (MatchesFilter("metal_3d_to_2d_texture")) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            DrawLabelCell("metal_3d_to_2d_texture");
-            ImGui::TableSetColumnIndex(1);
-            if (RightAlignedCheckbox("##metal_3d_to_2d_texture",
-                                     &metal_3d_to_2d_texture_)) {
-              ApplyBoolSetting("metal_3d_to_2d_texture",
-                               metal_3d_to_2d_texture_, true);
-            }
-          }
-#endif  // XE_PLATFORM_MAC
 
           if (MatchesFilter("half_pixel_offset")) {
             ImGui::TableNextRow();
@@ -806,6 +830,17 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
             ImGui::EndDisabled();
           }
 
+          if (MatchesFilter("occlusion_query_viz")) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawLabelCell("occlusion_query_viz");
+            ImGui::TableSetColumnIndex(1);
+            if (RightAlignedCheckbox("##occlusion_query_viz",
+                                     &occlusion_query_viz_)) {
+              ApplyBoolSetting("occlusion_query_viz", occlusion_query_viz_);
+            }
+          }
+
           ImGui::EndTable();
         }
       }
@@ -851,7 +886,44 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
                     "##draw_resolution_scaled_texture_offsets",
                     &draw_resolution_scaled_texture_offsets_)) {
               ApplyBoolSetting("draw_resolution_scaled_texture_offsets",
-                               draw_resolution_scaled_texture_offsets_, true);
+                               draw_resolution_scaled_texture_offsets_);
+            }
+          }
+
+          if (MatchesFilter("draw_resolution_native_distortion_lod")) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawLabelCell("draw_resolution_native_distortion_lod");
+            ImGui::TableSetColumnIndex(1);
+            if (RightAlignedCheckbox("##draw_resolution_native_distortion_lod",
+                                     &draw_resolution_native_distortion_lod_)) {
+              ApplyBoolSetting("draw_resolution_native_distortion_lod",
+                               draw_resolution_native_distortion_lod_);
+            }
+          }
+
+          if (MatchesFilter("draw_resolution_scaled_noise_textures")) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawLabelCell("draw_resolution_scaled_noise_textures");
+            ImGui::TableSetColumnIndex(1);
+            if (RightAlignedCheckbox("##draw_resolution_scaled_noise_textures",
+                                     &draw_resolution_scaled_noise_textures_)) {
+              ApplyBoolSetting("draw_resolution_scaled_noise_textures",
+                               draw_resolution_scaled_noise_textures_);
+            }
+          }
+
+          if (MatchesFilter("draw_resolution_scale_learn_downsamples")) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            DrawLabelCell("draw_resolution_scale_learn_downsamples");
+            ImGui::TableSetColumnIndex(1);
+            if (RightAlignedCheckbox(
+                    "##draw_resolution_scale_learn_downsamples",
+                    &draw_resolution_scale_learn_downsamples_)) {
+              ApplyBoolSetting("draw_resolution_scale_learn_downsamples",
+                               draw_resolution_scale_learn_downsamples_);
             }
           }
 
@@ -901,15 +973,15 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
             }
           }
 
-          if (MatchesFilter("precise_interpolation")) {
+          if (MatchesFilter("vulkan_precise_interpolation")) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            DrawLabelCell("precise_interpolation", "[GPU]");
+            DrawLabelCell("vulkan_precise_interpolation", "[Vulkan]");
             ImGui::TableSetColumnIndex(1);
-            if (RightAlignedCheckbox("##precise_interpolation",
-                                     &precise_interpolation_)) {
-              ApplyBoolSetting("precise_interpolation", precise_interpolation_,
-                               true);
+            if (RightAlignedCheckbox("##vulkan_precise_interpolation",
+                                     &vulkan_precise_interpolation_)) {
+              ApplyBoolSetting("vulkan_precise_interpolation",
+                               vulkan_precise_interpolation_, true);
             }
           }
 
@@ -929,22 +1001,6 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
                                      &execute_unclipped_draw_vs_on_cpu_)) {
               ApplyBoolSetting("execute_unclipped_draw_vs_on_cpu",
                                execute_unclipped_draw_vs_on_cpu_);
-            }
-          }
-
-          if (MatchesFilter(
-                  "execute_unclipped_draw_vs_on_cpu_for_psi_render_backend")) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            DrawLabelCell(
-                "execute_unclipped_draw_vs_on_cpu_for_psi_render_backend");
-            ImGui::TableSetColumnIndex(1);
-            if (RightAlignedCheckbox(
-                    "##execute_unclipped_draw_vs_on_cpu_for_psi_render_backend",
-                    &execute_unclipped_draw_vs_on_cpu_for_psi_render_backend_)) {
-              ApplyBoolSetting(
-                  "execute_unclipped_draw_vs_on_cpu_for_psi_render_backend",
-                  execute_unclipped_draw_vs_on_cpu_for_psi_render_backend_);
             }
           }
 
@@ -970,18 +1026,6 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
                                      &mrt_edram_used_range_clamp_to_min_)) {
               ApplyBoolSetting("mrt_edram_used_range_clamp_to_min",
                                mrt_edram_used_range_clamp_to_min_);
-            }
-          }
-
-          if (MatchesFilter("value_convert_7e3_8888_reuse")) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            DrawLabelCell("value_convert_7e3_8888_reuse");
-            ImGui::TableSetColumnIndex(1);
-            if (RightAlignedCheckbox("##value_convert_7e3_8888_reuse",
-                                     &value_convert_7e3_8888_reuse_)) {
-              ApplyBoolSetting("value_convert_7e3_8888_reuse",
-                               value_convert_7e3_8888_reuse_);
             }
           }
 
@@ -1422,7 +1466,7 @@ void ImGuiDebugDialog::OnDraw(ImGuiIO& io) {
             ImGui::BeginDisabled(trace_graphics == nullptr ||
                                  !kTraceWriterBuilt);
             RightAlignNextItem(kTextInputWidth);
-            if (ImGui::Button(label, ImVec2(kTextInputWidth, 0))) {
+            if (ImGui::Button(label, ImVec2(kTextInputWidth * font_size, 0))) {
               if (streaming) {
                 trace_graphics->RequestEndTracing();
                 ShowNotification("capture_gpu_trace", "Stopped");

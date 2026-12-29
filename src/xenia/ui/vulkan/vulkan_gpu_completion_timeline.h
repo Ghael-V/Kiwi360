@@ -142,10 +142,18 @@ class VulkanGPUCompletionTimeline : public GPUCompletionTimeline {
     submitted_limit_ = limit;
   }
 
+  // Waits for a submission for no longer than the timeout. Returns false if
+  // the wait failed.
+  bool AwaitSubmissionWithTimeout(uint64_t awaited_submission,
+                                  uint64_t timeout_ns);
+
  protected:
   void AwaitSubmissionImpl(uint64_t awaited_submission) override;
 
  private:
+  // Returns false if the wait failed.
+  bool AwaitSubmissionFence(uint64_t awaited_submission, uint64_t timeout_ns);
+
   VulkanDevice* const vulkan_device_;
   const char* const name_;
 

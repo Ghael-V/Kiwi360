@@ -1012,10 +1012,6 @@ msgstr "Poista listalta"
 msgid "Remove this override"
 msgstr "Poista tämä ohitus"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Renderöinti:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1373,19 +1369,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "nimike %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll-tiedostoa ei löytynyt, vaaditaan Direct3D 12 -varjostimille. Ladataanko nyt (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll-tiedostoa ei löytynyt, vaaditaan Shader Model 6.6:lle. Ladataanko nyt (~35 MB) ja käynnistetäänkö uudelleen?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll-tiedostoa ei löytynyt, vaaditaan Direct3D 12 -virheenkorjauskerrokselle. Ladataanko nyt (~35 MB) ja käynnistetäänkö uudelleen?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Lataus epäonnistui. Tarkista internetyhteytesi ja yritä uudelleen."
@@ -1406,22 +1389,13 @@ msgstr "Asennettu Microsoft Visual C++ -ajonaikainen ympäristö %u.%u.%u on van
 msgid "Failed to install the downloaded files."
 msgstr "Ladattujen tiedostojen asennus epäonnistui."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "DirectX 12 Agility SDK -ajonaikainen ympäristö asennettiin, mutta automaattinen uudelleenkäynnistys epäonnistui. Käynnistä Xenia uudelleen."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Microsoft Visual C++ -ajonaikainen ympäristö asennettiin, mutta automaattinen uudelleenkäynnistys epäonnistui. Käynnistä Xenia uudelleen."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Direct3D 12 -virheenkorjauskerros asennettiin, mutta automaattinen uudelleenkäynnistys epäonnistui. Käynnistä Xenia uudelleen."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll-tiedostoa ei löytynyt, vaaditaan Vulkanin grafiikkataustajärjestelmälle. Ladataanko nyt (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1980,3 +1954,128 @@ msgstr "Xbox Live: Ei yhteyttä"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Ei käytössä"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (ei yhdistetty)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Mikrofoni"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Mikrofoni: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Mikrofoni: %s (ei yhdistetty)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Mikrofoni: Ei mitään"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Lataa"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Tarkista päivitykset…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Päivitysten tarkistus epäonnistui. Tarkista internetyhteytesi ja yritä uudelleen."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Ladataan Xenia-edge %s -versiota…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Päivityksen asennus epäonnistui."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "Päivitys on asennettu. Ota se käyttöön käynnistämällä Xenia-edge uudelleen."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Xenia-edge %s on saatavilla. Sinulla on versio %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s on uusin versio."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Xenia-edge-päivitys"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Älä näytä tätä uudelleen"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Verkon käyttö"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Verkkomoninpelin ominaisuuksia varten Xenia Edge muodostaa yhteyden useisiin julkisiin palvelimiin internetissä. Niitä kutsutaan Nostr-välityspalvelimiksi, ja niiden avulla löydetään muita pelaajia, jotka ovat verkossa kussakin pelissä. Sovellus selvittää niiden avulla myös, missä peleissä on parhaillaan pelaajia verkossa.\n"
+"\n"
+"Kuten mikä tahansa palvelin, johon muodostat yhteyden, välityspalvelimet näkevät IP-osoitteesi. Sen näkevät myös pelaajat, joiden kanssa muodostat verkkoistunnon, koska Live-yhteydet ovat P2P-yhteyksiä. Pelkkä verkossa olevien pelaajien määrän tarkistaminen ei muodosta yhteyttä muihin pelaajiin.\n"
+"\n"
+"Live-tulostaulukoita käyttävien pelien tulokset julkaistaan yhdessä Gamertagisi kanssa välityspalvelimilla, joilla kuka tahansa voi nähdä ne.\n"
+"\n"
+"Jos haluat pelata vain lähiverkossa etkä muodostaa yhteyttä julkisiin palvelimiin, ota network_live_local_only käyttöön. Jos haluat poistaa verkkotoiminnot kokonaan käytöstä, aseta network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge ei sisällä nimikepäivityksiä eikä linkkejä niihin. Se voi tarkistaa, onko yhteisösivusto XboxUnityssa (xboxunity.net) päivitystä tälle pelille. Jos sellainen löytyy, voit halutessasi ladata sen, ja se tulee suoraan XboxUnity-sivustolta.\n"
+"\n"
+"Tämä toiminto tarjotaan käytön helpottamiseksi, ja on suositeltavaa käyttää aina omasta konsolistasi hankittuja nimikepäivityksiä. Jos sinulla on jo nimikepäivitys, voit asentaa sen tiedostosta."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Kuulokemikrofoni"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Ulostulo: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Ulostulo: %s (ei yhdistetty)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Ulostulo: Ei mitään"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "M&ikrofonit"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Äänenvoimakkuus: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Pysäytä käynnissä oleva nimike ja palaa Xbox-koontinäyttöön"

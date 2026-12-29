@@ -26,7 +26,6 @@ msgstr "%s (slot %d)"
 #: src/xenia/ui/game_scan_progress_dialog_wx.cc:52
 msgid "%zu directories scanned   %zu files probed   %zu games found"
 msgstr "Prehľadaných priečinkov: %zu   preskúmaných súborov: %zu   nájdených hier: %zu"
-"Prehľadaných adresárov: %zu   preskúmaných súborov: %zu   nájdených hier: %zu"
 
 #: src/xenia/app/emulator_window.cc:895
 msgid "&About..."
@@ -1011,10 +1010,6 @@ msgstr "Odstrániť zo zoznamu"
 msgid "Remove this override"
 msgstr "Odstrániť toto prepísanie"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Vykresľovanie:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1370,19 +1365,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "titul %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll sa nenašiel, vyžadovaný pre shadery Direct3D 12. Stiahnuť teraz (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll sa nenašiel, vyžadovaný pre Shader Model 6.6. Stiahnuť teraz (~35 MB) a reštartovať?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll sa nenašiel, vyžadovaný pre ladiacu vrstvu Direct3D 12. Stiahnuť teraz (~35 MB) a reštartovať?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Sťahovanie zlyhalo. Skontrolujte pripojenie na internet a skúste to znova."
@@ -1403,22 +1385,13 @@ msgstr "Nainštalované behové prostredie Microsoft Visual C++ %u.%u.%u je star
 msgid "Failed to install the downloaded files."
 msgstr "Stiahnuté súbory sa nepodarilo nainštalovať."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "Behové prostredie DirectX 12 Agility SDK bolo nainštalované, ale automatický reštart zlyhal. Reštartujte Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Behové prostredie Microsoft Visual C++ bolo nainštalované, ale automatický reštart zlyhal. Reštartujte Xenia."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Ladiaca vrstva Direct3D 12 bola nainštalovaná, ale automatický reštart zlyhal. Reštartujte Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll sa nenašiel, vyžadovaný pre grafický backend Vulkan. Stiahnuť teraz (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1977,3 +1950,128 @@ msgstr "Xbox Live: Nepripojené"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Nepovolené"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (nepripojené)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Mikrofón"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Mikrofón: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Mikrofón: %s (nepripojený)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Mikrofón: Žiadny"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Stiahnuť"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Skontrolovať aktualizácie…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Aktualizácie sa nepodarilo skontrolovať. Skontrolujte pripojenie na internet a skúste to znova."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Prebieha sťahovanie Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Aktualizáciu sa nepodarilo nainštalovať."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "Aktualizácia je nainštalovaná. Ak ju chcete použiť, spustite Xenia-edge znova."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "K dispozícii je Xenia-edge %s. Máte verziu %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s je najnovšia verzia."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Aktualizácia Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Nabudúce už nezobrazovať"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Využitie siete"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Na podporu online funkcií pre viacerých hráčov sa Xenia Edge pripája k niekoľkým verejným serverom na internete. Nazývajú sa relay servery Nostr a slúžia na sprostredkovanie vyhľadávania ďalších hráčov, ktorí sú v jednotlivých hrách online. Aplikácia ich používa aj na zistenie, v ktorých hrách sú práve hráči online.\n"
+"\n"
+"Rovnako ako každý server, ku ktorému sa pripojíte, môžu aj relay servery vidieť vašu IP adresu. Vidia ju aj hráči, s ktorými nadviažete online reláciu, pretože pripojenia Live sú typu P2P. Samotné zistenie počtu hráčov online vás k iným hráčom nepripojí.\n"
+"\n"
+"Skóre z hier s rebríčkami Live sa spolu s vaším gamertagom zverejňujú na relay serveroch, kde ich môže vidieť ktokoľvek.\n"
+"\n"
+"Ak chcete hrať iba v lokálnej sieti a nepripájať sa k verejným serverom, zapnite network_live_local_only. Ak chcete sieťové funkcie úplne vypnúť, nastavte network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge neobsahuje žiadne aktualizácie titulov ani odkazy na ne. Môže overiť, či komunitný web XboxUnity (xboxunity.net) má aktualizáciu pre túto hru. Ak sa nejaká nájde, môžete sa rozhodnúť ju stiahnuť, a to priamo z XboxUnity.\n"
+"\n"
+"Táto funkcia sa ponúka na uľahčenie, odporúčame vždy používať aktualizácie titulov, ktoré ste získali z vlastnej konzoly. Ak už aktualizáciu titulu máte, môžete ju nainštalovať zo súboru."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Náhlavná súprava"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Výstup: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Výstup: %s (nepripojený)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Výstup: Žiadny"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "&Hlas"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Hlasitosť: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Zastaviť bežiaci titul a vrátiť sa na panel Xbox"

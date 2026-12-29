@@ -1012,10 +1012,6 @@ msgstr "إزالة من القائمة"
 msgid "Remove this override"
 msgstr "إزالة هذا التجاوز"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "التصيير:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1369,19 +1365,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "اللعبة %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "لم يتم العثور على dxil.dll، وهو مطلوب لمظللات Direct3D 12. التنزيل الآن (~26 MB)؟"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "لم يتم العثور على D3D12Core.dll، وهو مطلوب لـ Shader Model 6.6. التنزيل الآن (~35 MB) وإعادة التشغيل؟"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "لم يتم العثور على D3D12SDKLayers.dll، وهو مطلوب لطبقة تصحيح أخطاء Direct3D 12. التنزيل الآن (~35 MB) وإعادة التشغيل؟"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "فشل التنزيل. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
@@ -1402,22 +1385,13 @@ msgstr "بيئة تشغيل Microsoft Visual C++ المثبَّتة %u.%u.%u أ�
 msgid "Failed to install the downloaded files."
 msgstr "تعذّر تثبيت الملفات التي تم تنزيلها."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "تم تثبيت بيئة تشغيل DirectX 12 Agility SDK، لكن تعذّرت إعادة التشغيل تلقائيًا. يُرجى إعادة تشغيل Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "تم تثبيت بيئة تشغيل Microsoft Visual C++، لكن تعذّرت إعادة التشغيل تلقائيًا. يُرجى إعادة تشغيل Xenia."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "تم تثبيت طبقة تصحيح أخطاء Direct3D 12، لكن تعذّرت إعادة التشغيل تلقائيًا. يُرجى إعادة تشغيل Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "لم يتم العثور على vulkan-1.dll، وهو مطلوب لخلفية رسوميات Vulkan. التنزيل الآن (~20 MB)؟"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1976,3 +1950,128 @@ msgstr "Xbox Live: غير متصل"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: غير مُمكَّن"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (غير متصل)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "الميكروفون"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "الميكروفون: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "الميكروفون: %s (غير متصل)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "الميكروفون: لا يوجد"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "تنزيل(&D)"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "البحث عن تحديثات…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "تعذّر البحث عن تحديثات. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "جارٍ تنزيل Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "تعذّر تثبيت التحديث."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "تم تثبيت التحديث. شغّل Xenia-edge مرة أخرى لاستخدامه."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "يتوفر Xenia-edge %s. لديك الإصدار %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s هو أحدث إصدار."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "تحديث Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "عدم إظهار هذا مرة أخرى"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "استخدام الشبكة"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"لدعم ميزات اللعب الجماعي عبر الإنترنت، يتصل Xenia Edge بعدة خوادم عامة على الإنترنت. تُسمى هذه الخوادم مرحّلات Nostr، وتُستخدم لتسهيل المطابقة والعثور على لاعبين آخرين متصلين في كل لعبة. ويستخدمها التطبيق أيضًا لمعرفة الألعاب التي يوجد بها لاعبون متصلون حاليًا.\n"
+"\n"
+"مثل أي خادم تتصل به، يمكن للمرحّلات رؤية عنوان IP الخاص بك. ويمكن ذلك أيضًا للاعبين الذين تنشئ معهم جلسة عبر الإنترنت، لأن اتصالات Live تتم بنظام P2P. أما مجرد التحقق من عدد اللاعبين المتصلين فلا يؤدي إلى الاتصال بلاعبين آخرين.\n"
+"\n"
+"تُنشر نتائج الألعاب التي تتضمن لوحات صدارة Live على المرحّلات مع علامة اللاعب الخاصة بك، حيث يمكن لأي شخص رؤيتها.\n"
+"\n"
+"للعب على شبكتك المحلية فقط وعدم الاتصال بالخوادم العامة، قم بتشغيل network_live_local_only. ولإيقاف الاتصال بالشبكة بالكامل، عيّن network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"لا يتضمن Xenia Edge أي تحديثات للألعاب ولا روابط إليها. ويمكنه التحقق مما إذا كان لدى XboxUnity (xboxunity.net)، وهو موقع ويب مجتمعي، تحديث لهذه اللعبة. وإذا عُثر على تحديث، يمكنك اختيار تنزيله، ويأتي مباشرة من XboxUnity.\n"
+"\n"
+"تُقدَّم هذه الميزة للتسهيل فقط، ويوصى دائمًا باستخدام تحديثات الألعاب التي حصلت عليها من وحدة التحكم الخاصة بك. إذا كان تحديث اللعبة لديك بالفعل، يمكنك تثبيته من ملف."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "سماعة الرأس"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "الإخراج: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "الإخراج: %s (غير متصل)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "الإخراج: لا يوجد"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "الميكروفونات(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "مستوى الصوت: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "إيقاف اللعبة الجارية والعودة إلى Xbox Dashboard"

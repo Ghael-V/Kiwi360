@@ -17,8 +17,6 @@ python3 tools/gpugen/gpugen.py build tools/gpugen/suites/smoke.py OUT \
     --microcode IMAGE
 python3 tools/gpugen/run.py console OUT
 python3 tools/gpugen/run.py xenia OUT
-python3 tools/gpugen/run.py xenia OUT \
-    --xenia-arg=--render_target_path=accuracy
 python3 tools/gpugen/run.py diff OUT/console_results.json \
     OUT/xenia_results.json
 ```
@@ -65,6 +63,8 @@ Suites:
 - `tmips`, `texlod`, `texgrad`, `texaniso`: mip levels and their layout, the
   LOD of register LODs and gradients and its precision, LOD biases and the
   anisotropic LOD, from vertex shaders.
+- `tmiprange`: the fetch constant's mip range, including a MipMinLevel above
+  MipMaxLevel.
 - `getbcf`: getBCF in each clamp mode, filter, format and dimension, next to
   a tfetch of the border at the same coordinates.
 - `pixel`, `pixel_probes`, `snap`, `msaa`: pixel shader inputs (interpolation,
@@ -84,6 +84,8 @@ Suites:
 - `volume2d`: a 3D and a stacked texture read by 2D and 3D fetches, with z
   from the third source component, the 3D one also through a second swizzle
   and after a Resolve rewrites part of it.
+- `tclampz`: the clamp modes of the third texture coordinate, normalized and
+  unnormalized, on stacked and 3D textures.
 - `blend_products`: blending on the fixed point formats one product at a time,
   each operand swept or held.
 - `clip`: near and far Z clipping across viewport Z ranges, both clip spaces,

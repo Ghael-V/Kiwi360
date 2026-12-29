@@ -178,12 +178,13 @@ class VulkanCommandProcessor final : public CommandProcessor {
     ProvideResolveOutput(base, size, false);
     return true;
   }
+  bool AwaitHostGpuTotals(HostGpuTotals& totals_out) override;
 
   void InitializeShaderStorage(
       const std::filesystem::path& cache_root, uint32_t title_id, bool blocking,
       std::function<void()> completion_callback = nullptr) override;
 
-  void RestoreEdramSnapshot(const void* snapshot) override;
+  void RestoreEdramSnapshot(const void* snapshot, size_t size_bytes) override;
 
   void PollCompletedSubmission() override;
 
@@ -392,11 +393,43 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // fault copies, each of which is awaited.
   ReadbackStagingBuffer resolve_fault_readback_;
   uint32_t resolve_fault_readback_size_ = 0;
+  // Resolve output copied into a CPU-readable buffer in the submission of the
+  // resolve. Everything but the handles is under resolve_read_mutex_.
+  struct StagedResolve {
+    ReadbackStagingBuffer buffer;
+    uint32_t size = 0;
+    // Signaled once the submission is complete. The completion timeline's
+    // fences are the GPU thread's only.
+    VkFence fence = VK_NULL_HANDLE;
+    // Destination and submission, 0 if there is no output to read.
+    uint64_t resolve_key = 0;
+    uint64_t submission = 0;
+    // Page-aligned guest address of the start of the buffer.
+    uint32_t base = 0;
+    // The fence has been or will be submitted since it was last reset.
+    bool pending = false;
+    // A faulting thread is waiting for it or copying from it.
+    bool reading = false;
+  };
+  // Enough for a few destinations with several frames in flight, chosen, not
+  // measured.
+  static constexpr size_t kStagedResolveCount = 8;
+  static constexpr uint32_t kMaxStagedResolveBytes = 8 * 1024 * 1024;
+  std::array<StagedResolve, kStagedResolveCount> staged_resolves_;
+  void StageResolveOutput(uint64_t resolve_key, uint32_t address,
+                          uint32_t length);
+  void DropStagedResolve(uint64_t resolve_key);
+  StagedResolve* AcquireStagedResolve(uint64_t resolve_key,
+                                      uint64_t submission);
+  bool CopyStagedResolveToGuestRam(
+      const StagedResolve& staged,
+      const std::vector<std::pair<uint32_t, uint32_t>>& ranges);
+  void SubmitStagedResolveFences(uint64_t submission);
+  void DestroyStagedResolves();
   void PrepareReadbackStagingEviction();
   void InvalidateReadbackStaging(const ReadbackStagingBuffer& buffer);
-  // The staging pool, shared with the D3D12 backend. Included here rather than
-  // with the other fragments because the declarations below name its
-  // ReadbackStagingSlot.
+  // The staging pool. Included here rather than with the other fragments
+  // because the declarations below name its ReadbackStagingSlot.
 #include "../command_processor_readback_staging.inc"
   void OrderReadbackStagingWrite(VkBuffer staging_buffer);
   void SnapshotMemexportForReadback();
@@ -416,6 +449,11 @@ class VulkanCommandProcessor final : public CommandProcessor {
   void AwaitMemexportSubmission(uint64_t submission) {
     CheckSubmissionCompletionAndDeviceLoss(submission);
   }
+  bool AwaitSubmissionForHeldSignalsWithTimeout(uint64_t submission,
+                                                uint64_t timeout_ns) override;
+  // Copies export output a draw has written to the shared memory buffer into
+  // the host buffer. Ends the render pass.
+  void CopyMemexportRangeToHostBuffer(uint32_t base_bytes, uint32_t size_bytes);
   // Without the host buffer or zero-copy, export output reaches guest RAM only
   // through the staging copy, which a wait makes.
   bool CanHoldSignalsForMemexport() const {
@@ -588,6 +626,11 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // clearing and stopping capturing. Returns whether the submission was done
   // successfully, if it has failed, leaves it open.
   bool EndSubmission(bool is_swap);
+  // Ends the submission being recorded once it holds enough draws and the host
+  // GPU is about to run out of queued work, so the GPU executes them while the
+  // rest of a ring buffer burst is recorded. A burst grows with how far the
+  // guest is ahead, and can hold most of a frame.
+  void EndSubmissionIfGpuStarved();
   bool AwaitAllQueueOperationsCompletion() {
     CheckSubmissionCompletionAndDeviceLoss(GetCurrentSubmission());
     return !submission_open_ &&
@@ -605,16 +648,12 @@ class VulkanCommandProcessor final : public CommandProcessor {
   //
   // vkCmdBeginQuery is only valid inside a render pass, so segments split at
   // pass end and resume at the next pass begin. If a report or survey starts
-  // outside a pass, the segment waits for the next. FSI queries clear a
-  // dedicated counter with vkCmdFillBuffer, so they may need to open before a
-  // pass begins or split an active pass around the clear.
+  // outside a pass, the segment waits for the next.
   void EnsureQueryResources() override;
   void ShutdownQueryResources() override {
     query_resolves_in_flight_.clear();
     active_query_index_ = UINT32_MAX;
     active_query_generation_ = 0;
-    active_query_is_fsi_ = false;
-    zpd_fsi_path_ = false;
     zpd_counter_index_force_update_ = true;
     if (host_query_pool_) {
       host_query_pool_->Shutdown();
@@ -649,14 +688,15 @@ class VulkanCommandProcessor final : public CommandProcessor {
     viz_predicate_buffer_failed_ = false;
   }
 
+  // Whether the unit of the host depth bias is exact and the same at every
+  // depth.
   bool IsDepthBiasForceUnorm() const;
-  void UpdateDynamicState(const draw_util::ViewportInfo& viewport_info,
-                          bool primitive_polygonal,
-                          reg::RB_DEPTHCONTROL normalized_depth_control,
-                          uint32_t draw_resolution_scale_x,
-                          uint32_t draw_resolution_scale_y,
-                          bool depth_bias_in_pixel_shader,
-                          bool window_offset_in_edram);
+  void UpdateDynamicState(
+      const draw_util::ViewportInfo& viewport_info, bool primitive_polygonal,
+      reg::RB_DEPTHCONTROL normalized_depth_control,
+      uint32_t draw_resolution_scale_x, uint32_t draw_resolution_scale_y,
+      bool depth_bias_in_pixel_shader, bool depth_bias_constant_in_viewport,
+      bool window_offset_in_edram, uint32_t alpha_7e3_companion_blends);
   void UpdateSystemConstantValues(
       bool primitive_polygonal,
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
@@ -664,7 +704,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
       uint32_t used_texture_mask, reg::RB_DEPTHCONTROL normalized_depth_control,
       uint32_t normalized_color_mask,
       const draw_util::HostDepthPolygonOffset* host_depth_polygon_offset,
-      int32_t window_offset_tiles);
+      int32_t window_offset_tiles, uint32_t alpha_7e3_companion_blends);
   bool UpdateBindings(const VulkanShader* vertex_shader,
                       const VulkanShader* pixel_shader,
                       bool interpreter_placeholder,
@@ -739,15 +779,12 @@ class VulkanCommandProcessor final : public CommandProcessor {
     uint32_t query_index = UINT32_MAX;
     uint32_t query_generation = 0;
     uint32_t scale_area = 1;
-    bool fsi = false;
     bool hybrid = false;
     ReportHandle report_handle = kInvalidReportHandle;
     VIZQueryHandle viz;
   };
   uint32_t active_query_index_ = UINT32_MAX;
   uint32_t active_query_generation_ = 0;
-  bool active_query_is_fsi_ = false;
-  bool zpd_fsi_path_ = false;
   bool zpd_hybrid_supported_ = false;
   bool zpd_counter_index_force_update_ = true;
   std::deque<PendingQueryResolve> query_resolves_in_flight_;
@@ -777,11 +814,13 @@ class VulkanCommandProcessor final : public CommandProcessor {
 
   // A timestamp pair per in-flight submission, so the summed GPU busy time is
   // comparable against the Metal backend's completion-handler figure.
-  static constexpr uint32_t kGpuTimeQuerySubmissions = 8;
+  static constexpr uint32_t kGpuTimeQuerySubmissions = 32;
   VkQueryPool gpu_time_query_pool_ = VK_NULL_HANDLE;
   uint64_t gpu_time_query_submissions_[kGpuTimeQuerySubmissions] = {};
   uint32_t gpu_time_query_slot_ = 0;
   uint64_t gpu_time_total_ns_ = 0;
+  // End of the latest submission in the total, in timestamp ticks.
+  uint64_t gpu_time_last_end_ = 0;
   // Submissions that found every query slot busy, so their GPU time is missing
   // from the total.
   uint64_t gpu_time_untimed_submissions_ = 0;
@@ -981,7 +1020,6 @@ class VulkanCommandProcessor final : public CommandProcessor {
   struct PendingVIZCopy {
     uint32_t id;
     uint32_t query_index;
-    bool fsi;
   };
   std::vector<PendingVIZCopy> viz_pending_copies_;
 
@@ -997,7 +1035,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // stays coherent with the CPU. VK_NULL_HANDLE when the host buffer is
   // unavailable - routing is then disabled and every draw uses the device set.
   VkDescriptorSet shared_memory_host_and_edram_descriptor_set_ = VK_NULL_HANDLE;
-  // Two-buffer memexport page tracking (data + methods), shared with the D3D12
+  // Two-buffer memexport page tracking (data + methods), shared with the Metal
   // backend as a class-body fragment so each backend gets its own non-virtual,
   // inlinable copy. Requires <array> and SharedMemory, both included above.
 #include "../command_processor_memexport.inc"
@@ -1248,7 +1286,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   std::vector<draw_util::MemExportRange> memexport_ranges_;
 
   // Backend-agnostic resolve-to-guest-RAM copy decisions and read-watch
-  // consumption tracking, shared with the D3D12 backend.
+  // consumption tracking.
 #include "../command_processor_resolve_readwatch.inc"
   // Per-backend trampoline from the memory read callback into the shared
   // MarkResolvePagesRead, PrepareResolvePagesForWrite or DiscardResolvePages.

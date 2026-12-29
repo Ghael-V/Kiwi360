@@ -12,13 +12,12 @@
 #include "xenia/hid/input.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/usb_microphone.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
 #include "xenia/ui/virtual_key.h"
 #include "xenia/xbox.h"
-
-DECLARE_bool(allow_mic_initialization);
 
 namespace xe {
 namespace kernel {
@@ -137,9 +136,9 @@ dword_result_t XamInputGetState_entry(dword_t user_index, dword_t flags,
 
   X_RESULT result;
   auto input_system = kernel_state()->emulator()->input_system();
+  auto xam_state = kernel_state()->xam_state();
   {
     auto lock = input_system->lock();
-    auto xam_state = kernel_state()->xam_state();
     bool ui_active = xam_state->IsUIActive();
     result = input_system->GetState(
         user_index, !flags ? X_INPUT_FLAG::X_INPUT_FLAG_GAMEPAD : flags, state,
@@ -162,6 +161,7 @@ dword_result_t XamInputGetState_entry(dword_t user_index, dword_t flags,
     if (!(flags & kInputFlagSystem)) {
       input_state->gamepad.buttons =
           input_state->gamepad.buttons & ~hid::X_INPUT_GAMEPAD_GUIDE;
+      xam_state->dash_mouse()->ApplyTrigger(&input_state->gamepad);
     }
   }
 
@@ -202,7 +202,7 @@ dword_result_t XamInputGetKeystrokeEx_entry(
   keystroke.Zero();
 
   bool ui_active = kernel_state()->xam_state()->IsUIActive();
-  // The dashboard's own reads also carry the host mouse to it.
+  // A title's own reads also carry the host mouse to it.
   if (!(flags & kInputFlagSystem) &&
       kernel_state()->xam_state()->dash_mouse()->Update(keystroke, ui_active)) {
     *user_index_ptr = keystroke->user_index;
@@ -301,7 +301,7 @@ X_HRESULT_result_t XamUserGetDeviceContext_entry(dword_t user_index,
   if (kernel_state()->xam_state()->IsUserSignedIn(user_index) ||
       (user_index & XUserIndexAny) == XUserIndexAny) {
     if (device_type == X_USER_DEVICE_CLASS::DEVICE_CLASS_MIC &&
-        cvars::allow_mic_initialization) {  // Microphone
+        kernel_state()->usb_microphone()->IsPluggedIn()) {
       *out_ptr = X_USER_DEVICE_TYPE::DEVICE_TYPE_MIC_2;
     } else {
       *out_ptr = (uint32_t)user_index;

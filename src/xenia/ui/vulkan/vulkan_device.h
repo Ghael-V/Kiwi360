@@ -75,6 +75,7 @@ class VulkanDevice {
     // Nanoseconds per timestamp query tick; 0 if the device has no timestamps.
     float timestampPeriod = 0.0f;
     uint32_t maxViewportDimensions[2] = {4096, 4096};
+    uint32_t viewportSubPixelBits = 0;
     VkDeviceSize minUniformBufferOffsetAlignment = 256;
     VkDeviceSize minStorageBufferOffsetAlignment = 256;
     uint32_t maxFramebufferWidth = 4096;
@@ -159,11 +160,6 @@ class VulkanDevice {
     bool shaderDenormFlushToZeroFloat32 = false;
     bool shaderRoundingModeRTEFloat32 = false;
     bool shaderRoundingModeRTZFloat32 = false;
-
-    // VK_EXT_fragment_shader_interlock (#252)
-
-    bool fragmentShaderSampleInterlock = false;
-    bool fragmentShaderPixelInterlock = false;
 
     // VK_EXT_sample_locations (#144)
 

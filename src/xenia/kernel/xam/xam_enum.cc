@@ -14,6 +14,7 @@
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
 #include "xenia/kernel/xam/xam_state.h"
+#include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/kernel/xenumerator.h"
 #include "xenia/xbox.h"
 
@@ -58,6 +59,14 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, lpvoid_t buffer_ptr,
     return result;
   } else if (overlapped_ptr) {
     assert_true(!items_returned);
+    // One that waits for the network can't do that on the dispatch thread,
+    // which everything else overlapped needs too.
+    if (buffer_ptr && e->NeedsLoading()) {
+      e->Load(
+          [finish = kernel_state()->PendCancelableOverlapped(overlapped_ptr),
+           run] { finish(run); });
+      return X_ERROR_IO_PENDING;
+    }
     kernel_state()->CompleteOverlappedDeferredEx(run, overlapped_ptr);
     return X_ERROR_IO_PENDING;
   } else {
@@ -123,6 +132,11 @@ dword_result_t XamCreateEnumeratorHandle_entry(
       result = XMPCreateUserPlaylistEnumeratorHandle(
           user_index, app_id, open_message, close_message, extra_size,
           item_count, flags, enum_handle);
+    } break;
+    case kTitleServerEnumerateMessage: {
+      result =
+          CreateTitleServerEnumerator(kernel_state(), user_index, item_count,
+                                      flags, extra_size, enum_handle);
     } break;
     default: {
       auto e = object_ref<XStaticUntypedEnumerator>(

@@ -472,8 +472,6 @@ struct ParsedVertexFetchInstruction {
     int32_t exp_adjust = 0;
     // Prefetch count minus 1.
     uint32_t prefetch_count = 0;
-    xenos::SignedRepeatingFractionMode signed_rf_mode =
-        xenos::SignedRepeatingFractionMode::kZeroClampMinusOne;
     bool is_index_rounded = false;
     bool is_signed = false;
     bool is_integer = false;
@@ -566,6 +564,11 @@ struct ParsedTextureFetchInstruction {
 
 // Fixed point texture coordinate ULP (see ProcessTextureFetchInstruction).
 constexpr float kTextureCoordEpsilon = 1.5f / 1024.0f;
+
+// Smaller epsilon for picking the texel of a point sampled fetch in the shader.
+// It only has to cover the interpolation error, not the rounding in the host
+// sampler. 58410971 moves mirrored tiles 0.001 texels away from the next tile.
+constexpr float kPointSnapTextureCoordEpsilon = 0.5f / 1024.0f;
 
 struct ParsedAluInstruction {
   // Opcode for the vector part of the instruction.
@@ -949,6 +952,37 @@ class Shader {
     return memexport_stream_constants_;
   }
 
+  // An instruction that an eA write depends on, or the write itself.
+  struct MemExportAddressStep {
+    // Whether this is an ALU instruction. Otherwise unknown_components of the
+    // register unknown_register receive values that only the shader has. If
+    // unknown_loop_constant is not UINT32_MAX, the register is relative to aL
+    // in every iteration of a loop with that loop constant.
+    bool is_alu = false;
+    uint32_t unknown_register = 0;
+    uint32_t unknown_components = 0b0000;
+    uint32_t unknown_loop_constant = UINT32_MAX;
+    ParsedAluInstruction alu;
+    // Components of the vector operation result to calculate.
+    uint32_t alu_vector_components = 0b0000;
+    // Whether the scalar operation result is to be calculated.
+    bool alu_scalar = false;
+    // For an eA write, the c# register with the stream, UINT32_MAX otherwise.
+    uint32_t stream_constant = UINT32_MAX;
+  };
+  // For a vertex shader that executes the eA writes and what they depend on
+  // once in the stored order, those instructions in that order so the export
+  // indices can be bounded for a draw. Empty if that can't be done.
+  const std::vector<MemExportAddressStep>& memexport_address_steps() const {
+    return memexport_address_steps_;
+  }
+  // Whether the steps follow all four components of the one eA write of the
+  // shader and every invocation writes each eM# of memexport_eM_written after
+  // that write.
+  bool is_memexport_unconditional() const {
+    return is_memexport_unconditional_;
+  }
+
   // Labels that jumps (explicit or from loops) can be done to.
   const std::set<uint32_t>& label_addresses() const { return label_addresses_; }
   // Components of registers 0-15, 4 bits per register, that may be written
@@ -976,6 +1010,68 @@ class Shader {
   bool IsAluScalarResultRoundingSensitive(uint32_t address) const {
     return address < alu_rounding_sensitive_results_.size() &&
            (alu_rounding_sensitive_results_[address] & 0b10);
+  }
+  // Components of the temporary register whose values on entry may reach a
+  // rounding-sensitive use, such as a pixel shader taking the parity of the
+  // PsParamGen position, where it relies on the position being whole.
+  uint32_t GetEntryRoundingSensitiveComponents(uint32_t reg) const {
+    return GetEntryRegisterComponents(entry_rounding_sensitive_registers_, reg);
+  }
+  // Components of the temporary register whose values on entry may reach the
+  // address of a vertex fetch, such as an interpolant a pixel shader selects
+  // the vertex to process with. Pixel shaders only.
+  uint32_t GetEntryVertexFetchAddressComponents(uint32_t reg) const {
+    return GetEntryRegisterComponents(entry_vertex_fetch_address_registers_,
+                                      reg);
+  }
+  // Coordinate axes (bit 0 for X, bit 1 for Y) of the texture fetch at the
+  // address that may only be calculated from the X and Y of the temporary
+  // register on entry, such as the PsParamGen position, and from nothing else
+  // varying between pixels, like interpolants or fetch results. Pixel shaders
+  // only.
+  uint32_t GetTextureFetchAxesFromEntryXY(uint32_t address,
+                                          uint32_t reg) const {
+    if (address >= texture_fetch_coordinate_sources_.size() || reg >= 16) {
+      return 0;
+    }
+    uint64_t sources = texture_fetch_coordinate_sources_[address];
+    uint32_t axes = 0;
+    for (uint32_t i = 0; i < 2; ++i) {
+      if (uint32_t(sources >> (i * 32)) == UINT32_C(1) << reg) {
+        axes |= UINT32_C(1) << i;
+      }
+    }
+    return axes;
+  }
+  // Coordinate axes (bit 0 for X, bit 1 for Y) of the texture fetch at the
+  // address that the X or the Y of the temporary register on entry may reach,
+  // alone or along with other values, such as samples spaced around the
+  // PsParamGen position. Pixel shaders only.
+  uint32_t GetTextureFetchAxesReachedByEntryXY(uint32_t address,
+                                               uint32_t reg) const {
+    if (address >= texture_fetch_coordinate_sources_.size() || reg >= 16) {
+      return 0;
+    }
+    uint64_t sources = texture_fetch_coordinate_sources_[address];
+    return uint32_t((sources >> reg) & 1) |
+           (uint32_t((sources >> (32 + reg)) & 1) << 1);
+  }
+  // Whether the X and the Y of the temporary register on entry are only used to
+  // move the coordinates of 2D texture fetches by a step chosen by comparing
+  // their fraction, and those coordinates also depend on the result of another
+  // fetch, such as shadow map lookups dithered with the PsParamGen position.
+  // Pixel shaders only.
+  bool IsEntryXYOnlyDitheringDependentFetches(uint32_t reg) const;
+  // Whether the result of the 2D texture fetch at the address may reach the X
+  // or the Y coordinate of a 2D texture fetch, such as a normal map offsetting
+  // a reflection lookup. Pixel shaders only.
+  bool DoesTextureFetchResultReachCoordinates(uint32_t address) const {
+    return address < texture_fetch_coordinate_results_.size() &&
+           texture_fetch_coordinate_results_[address];
+  }
+  // Whether DoesTextureFetchResultReachCoordinates for any fetch.
+  bool do_texture_fetch_results_reach_coordinates() const {
+    return do_texture_fetch_results_reach_coordinates_;
   }
 
   // Exclusive upper bound of the indexes of paired control flow instructions
@@ -1056,6 +1152,10 @@ class Shader {
   uint32_t writes_color_targets() const { return writes_color_targets_; }
   bool writes_color_target(uint32_t i) const {
     return (writes_color_targets() & (uint32_t(1) << i)) != 0;
+  }
+  // Whether each color render target is written to on every execution path.
+  uint32_t writes_color_targets_on_every_path() const {
+    return writes_color_targets_on_every_path_;
   }
 
   // Host translations with the specified modification bits. Not thread-safe
@@ -1140,11 +1240,32 @@ class Shader {
   // Per instruction address, bit 0 for the vector and bit 1 for the scalar
   // operation (see IsAluVectorResultRoundingSensitive).
   std::vector<uint8_t> alu_rounding_sensitive_results_;
+  // 4 bits per register (see GetEntryRoundingSensitiveComponents).
+  uint64_t entry_rounding_sensitive_registers_[xenos::kMaxShaderTempRegisters /
+                                               16] = {};
+  // 4 bits per register (see GetEntryVertexFetchAddressComponents).
+  uint64_t
+      entry_vertex_fetch_address_registers_[xenos::kMaxShaderTempRegisters /
+                                            16] = {};
+  // 4 bits per register (see IsEntryXYOnlyDitheringDependentFetches).
+  uint64_t entry_not_only_dithering_registers_[xenos::kMaxShaderTempRegisters /
+                                               16] = {};
+  // Per instruction address, the values on entry that may reach the X (bits
+  // 0:31) and the Y (bits 32:63) coordinates of a 2D texture fetch there:
+  // bit r for the X or Y of temporary register r < 16, bit 16 + r for its Z or
+  // W, and bits 16:31 for fetch results (see GetTextureFetchAxesFromEntryXY).
+  std::vector<uint64_t> texture_fetch_coordinate_sources_;
+  // Per instruction address, nonzero where the result of a texture fetch or an
+  // ALU operation may reach the coordinates of a 2D texture fetch (see
+  // DoesTextureFetchResultReachCoordinates).
+  std::vector<uint8_t> texture_fetch_coordinate_results_;
+  bool do_texture_fetch_results_reach_coordinates_ = false;
   uint32_t cf_pair_index_bound_ = 0;
   uint32_t register_static_address_bound_ = 0;
   uint32_t writes_interpolators_ = 0;
   uint32_t writes_point_size_edge_flag_kill_vertex_ = 0;
   uint32_t writes_color_targets_ = 0b0000;
+  uint32_t writes_color_targets_on_every_path_ = 0b0000;
   bool uses_register_dynamic_addressing_ = false;
   // During the analysis, whether r0.x may have been written by an instruction
   // executed before the current one. Unknown with jumps back or calls.
@@ -1169,6 +1290,8 @@ class Shader {
   // multiple predecessor chains exporting to memory).
   uint8_t memexport_eM_potentially_written_before_end_ = 0;
   std::set<uint32_t> memexport_stream_constants_;
+  std::vector<MemExportAddressStep> memexport_address_steps_;
+  bool is_memexport_unconditional_ = false;
   // Set during analysis if the shader contains any cond_call.
   bool uses_subroutine_calls_ = false;
 
@@ -1179,7 +1302,7 @@ class Shader {
 
  private:
   void GatherExecInformation(
-      const ParsedExecInstruction& instr,
+      const ParsedExecInstruction& instr, bool exec_on_every_path,
       ucode::VertexFetchInstruction& previous_vfetch_full,
       uint32_t& unique_texture_bindings, StringBuffer& ucode_disasm_buffer);
   void GatherVertexFetchInformation(
@@ -1193,15 +1316,27 @@ class Shader {
                                      StringBuffer& ucode_disasm_buffer);
   void GatherAluInstructionInformation(const ucode::AluInstruction& op,
                                        uint32_t exec_cf_index,
+                                       bool exec_on_every_path,
                                        StringBuffer& ucode_disasm_buffer);
   void GatherOperandInformation(const InstructionOperand& operand);
   void GatherFetchResultInformation(const InstructionResult& result,
                                     uint32_t exec_cf_index);
   void GatherAluResultInformation(const InstructionResult& result,
-                                  uint32_t exec_cf_index);
+                                  uint32_t exec_cf_index, bool on_every_path);
   void GatherRegisterWriteInformation(const InstructionResult& result,
                                       uint32_t exec_cf_index);
+  // Components of the register in 4 bits per register.
+  static uint32_t GetEntryRegisterComponents(
+      const uint64_t (&registers)[xenos::kMaxShaderTempRegisters / 16],
+      uint32_t reg) {
+    if (reg >= xenos::kMaxShaderTempRegisters) {
+      return 0;
+    }
+    return uint32_t(registers[reg >> 4] >> ((reg & 15) * 4)) & 0b1111;
+  }
   void GatherAluRoundingSensitivity();
+  void GatherTextureFetchCoordinateSources();
+  void GatherMemExportAddressSteps();
 };
 
 }  // namespace gpu

@@ -79,26 +79,24 @@ UPDATE_from_string(occlusion_query, 2026, 11, 23, 6, "fast");
 
 DEFINE_bool(
     occlusion_query_full_counters, false,
-    "Controls in-shader emulation of the ZFail, StencilFail and Total ZPD "
-    "counters to supplement both native and counter-based ZPass testing.\n"
+    "Counts the samples reaching the depth/stencil test in-shader to "
+    "approximate the Total and ZFail ZPD counters on top of the native ZPass "
+    "count. StencilFail can't be told apart and is counted as ZFail.\n"
     "Most titles only use the ZPass counter, so this is off by default since "
-    "it's typically slow and rife with readback sync.\n"
-    "RTV/FBO approximates Total and ZFail, whereas ROV/FSI uses depth/stencil "
-    "tests in-shader to count everything like Xenos does.",
+    "it's typically slow and rife with readback sync.",
     "GPU");
 
 DEFINE_bool(
-    occlusion_query_viz, false,
+    occlusion_query_viz, true,
     "Enables VIZ_QUERY (VIZ) visibility tests for draws with a VIZ token. "
     "VIZ is the 360's version of conditional rendering / predication queries.\n"
     "Titles mostly use it to combat overdraw, but it can also be used for "
     "post-process effects like lens flares. When enabled, coarse occlusion "
     "queries feed predicates which, when available, can skip draws that "
     "aren't visible.\n"
-    "Since VIZ is primarily a GPU mechanism, most readback sync is avoided. "
-    "With that said, VIZ and standard occlusion queries can both cause a "
-    "noticeable penalty with ROV and FSI, especially when combined.",
+    "Since VIZ is primarily a GPU mechanism, most readback sync is avoided.",
     "GPU");
+UPDATE_from_bool(occlusion_query_viz, 2026, 12, 14, 5, false);
 
 DEFINE_bool(
     readback_resolve, true,
@@ -121,8 +119,8 @@ DEFINE_bool(
     memexport_await_pixel_exports, true,
     "Wait for memory export from pixel shaders to reach guest RAM at a fence, "
     "an interrupt or a coherency request for its range. Games read this "
-    "output on the CPU right after. When off, D3D12 and Vulkan hold the fence "
-    "or interrupt back until the output lands instead, if it reaches guest "
+    "output on the CPU right after. When off, Vulkan holds the fence or "
+    "interrupt back until the output lands instead, if it reaches guest "
     "RAM in place (see enable_host_buffer). Needs memexport_enable.",
     "GPU");
 
@@ -132,17 +130,6 @@ DEFINE_bool(
     "usually only feeds later draws. Games following each export with a fence "
     "or coherency request would stall after every one. Needs "
     "memexport_enable.",
-    "GPU");
-
-DEFINE_bool(
-    precise_interpolation, true,
-    "NVIDIA GPUs only. Avoid hardware interpolation precision differences in "
-    "pixel shader inputs. Fixes noise artifacts in games like Perfect Dark and "
-    "Tenchu Z that do exact equality comparisons on interpolated values. "
-    "Interpolates manually with fragment shader barycentrics "
-    "(VK_KHR_fragment_shader_barycentric on Vulkan, SV_Barycentrics on "
-    "Direct3D 12) where supported, otherwise a geometry shader makes values "
-    "that are equal at every vertex exact.",
     "GPU");
 
 namespace xe {
@@ -164,9 +151,6 @@ void SaveGPUSetting(GPUSetting setting, uint64_t value) {
     case GPUSetting::MemexportAwaitVertexExports:
       OVERRIDE_bool(memexport_await_vertex_exports, static_cast<bool>(value));
       break;
-    case GPUSetting::OcclusionQueryVIZ:
-      OVERRIDE_bool(occlusion_query_viz, static_cast<bool>(value));
-      break;
   }
 }
 
@@ -180,8 +164,6 @@ bool GetGPUSetting(GPUSetting setting) {
       return cvars::memexport_await_pixel_exports;
     case GPUSetting::MemexportAwaitVertexExports:
       return cvars::memexport_await_vertex_exports;
-    case GPUSetting::OcclusionQueryVIZ:
-      return cvars::occlusion_query_viz;
     default:
       return false;
   }
@@ -274,13 +256,14 @@ void CommandProcessor::Shutdown() {
     return;
   }
 
-  EndTracing();
-
   worker_running_ = false;
   write_ptr_index_event_->Set();
   wait_reg_mem_event_->Set();
   worker_thread_->Wait(0, 0, 0, nullptr);
   worker_thread_.reset();
+
+  // The worker writes the trace until it exits.
+  EndTracing();
 }
 
 void CommandProcessor::InitializeShaderStorage(
@@ -384,6 +367,29 @@ void CommandProcessor::RestoreGammaRamp(
   gamma_ramp_rw_component_ = new_gamma_ramp_rw_component;
   OnGammaRamp256EntryTableValueWritten();
   OnGammaRampPWLValueWritten();
+}
+
+void CommandProcessor::AutofillGammaRamp256EntryTable(
+    uint32_t write_enable_mask) {
+  // The same linear ramp as Initialize's.
+  write_enable_mask &= 0b111;
+  if (!write_enable_mask) {
+    return;
+  }
+  for (uint32_t i = 0; i < 256; ++i) {
+    const uint32_t value = i * 0x3FF / 0xFF;
+    reg::DC_LUT_30_COLOR& gamma_ramp_entry = gamma_ramp_256_entry_table_[i];
+    if (write_enable_mask & 0b001) {
+      gamma_ramp_entry.color_10_blue = value;
+    }
+    if (write_enable_mask & 0b010) {
+      gamma_ramp_entry.color_10_green = value;
+    }
+    if (write_enable_mask & 0b100) {
+      gamma_ramp_entry.color_10_red = value;
+    }
+  }
+  OnGammaRamp256EntryTableValueWritten();
 }
 
 void CommandProcessor::CallInThread(std::function<void()> fn) {
@@ -806,6 +812,16 @@ void CommandProcessor::AwaitHeldSignalsWriting(uint32_t physical_address) {
   PerformHeldSignals(await_count);
 }
 
+bool CommandProcessor::AwaitHeldSignalWithTimeout(uint64_t timeout_ns) {
+  if (held_guest_signals_.empty() ||
+      !AwaitSubmissionForHeldSignalsWithTimeout(
+          held_guest_signals_.front().submission, timeout_ns)) {
+    return false;
+  }
+  PerformHeldSignals(0);
+  return true;
+}
+
 void CommandProcessor::AwaitHeldSignalsAndMemexport() {
   uint64_t submission = TakeMemexportSignalSubmission();
   if (submission) {
@@ -870,6 +886,10 @@ void CommandProcessor::HandleSpecialRegisterWrite(uint32_t index,
       // and allow us to synchronize the memory.
       case XE_GPU_REG_COHER_STATUS_HOST: {
         regs.values[index] |= UINT32_C(0x80000000);
+      } break;
+
+      case XE_GPU_REG_CP_PERFMON_CNTL: {
+        graphics_system_->WritePerfmonControl(value);
       } break;
 
       case XE_GPU_REG_DC_LUT_RW_INDEX: {
@@ -1010,6 +1030,7 @@ void CommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
 
     unsigned expr = (index - XE_GPU_REG_SCRATCH_REG0 < 8) |
                     (index == XE_GPU_REG_COHER_STATUS_HOST) |
+                    (index == XE_GPU_REG_CP_PERFMON_CNTL) |
                     ((index - XE_GPU_REG_DC_LUT_RW_INDEX) <=
                      (XE_GPU_REG_DC_LUT_30_COLOR - XE_GPU_REG_DC_LUT_RW_INDEX));
     // chrispy: reordered for msvc branch probability (assumes if is taken and
@@ -1244,11 +1265,47 @@ void CommandProcessor::EndVIZQuery(uint32_t id) {
     // No survey draw ever reached the backend, a real not-visible.
     query.resolved = true;
     query.visible = false;
+    WriteVIZQueryStatus(id, false);
   } else if (query.fallback || !query.pending_segments) {
     // Fallbacks are visible, no matter what pending segments say.
     query.resolved = true;
     query.visible = query.fallback || query.accumulated_visible;
+    WriteVIZQueryStatus(id, query.visible);
   }
+}
+
+// IDs 0 to 31 in PA_SC_VIZ_QUERY_STATUS_0, 32 to 63 in _1. The other bits keep
+// their values, even from an earlier title.
+void CommandProcessor::WriteVIZQueryStatus(uint32_t id, bool visible) {
+  uint32_t& status =
+      register_file_->values[id < 32 ? XE_GPU_REG_PA_SC_VIZ_QUERY_STATUS_0
+                                     : XE_GPU_REG_PA_SC_VIZ_QUERY_STATUS_1];
+  const uint32_t bit = UINT32_C(1) << (id & 31);
+  status = visible ? (status | bit) : (status & ~bit);
+}
+
+// A copy of a status word waits for every ended query of the word to resolve.
+uint32_t CommandProcessor::ReadVIZQueryStatus(uint32_t index) {
+  const uint32_t first_id =
+      index == XE_GPU_REG_PA_SC_VIZ_QUERY_STATUS_0 ? 0 : 32;
+  bool pumped = false;
+  for (uint32_t id = first_id; id < first_id + 32; ++id) {
+    VIZQuery& query = viz_queries_[id];
+    if (query.resolved || query.active) {
+      continue;
+    }
+    if (!pumped) {
+      PumpQueryResolves();
+      pumped = true;
+    }
+    if (!query.resolved && query.pending_segments) {
+      // The segment may still be in the submission being recorded, which
+      // has to end before its resolve can be waited for.
+      EndSubmissionForHeldSignals(query.last_segment_end_submission);
+      AwaitVIZQueryResolve(query.last_segment_end_submission);
+    }
+  }
+  return register_file_->values[index];
 }
 
 void CommandProcessor::OnVIZSurveyDraw(bool measured) {
@@ -1290,6 +1347,7 @@ void CommandProcessor::OnVIZQueryResolved(uint32_t id, uint64_t generation,
   if (!query.resolved && !query.active && !query.pending_segments) {
     query.resolved = true;
     query.visible = query.fallback || query.accumulated_visible;
+    WriteVIZQueryStatus(id, query.visible);
   }
 }
 
@@ -1487,8 +1545,8 @@ void CommandProcessor::OpenQuerySegment(bool can_close_submission) {
 }
 
 // Closes the active host segment without ending the report.
-// BeginQuery/EndQuery can't cross D3D12 command list or Vulkan render pass
-// boundaries. The result accumulates across all pieces.
+// Host queries can't cross render pass boundaries. The result accumulates
+// across all pieces.
 void CommandProcessor::CloseQuerySegment() {
   ActiveQuerySegment& segment = active_segment_;
   if (!segment.segment_active) {

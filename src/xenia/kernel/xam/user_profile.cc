@@ -9,7 +9,11 @@
 
 #include "xenia/kernel/xam/user_profile.h"
 
+#include <array>
+
+#include "embedded_app_icon.h"
 #include "third_party/fmt/include/fmt/format.h"
+#include "xenia/base/filesystem.h"
 #include "xenia/base/png_utils.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
@@ -39,11 +43,28 @@ UserProfile::UserProfile(const uint64_t xuid,
   LoadProfileIcon(XTileType::kPersonalGamerTile);
   LoadProfileIcon(XTileType::kPersonalGamerTileSmall);
 
+  LoadProfileIcon(XTileType::kAvatarGamerTile);
+  LoadProfileIcon(XTileType::kAvatarGamerTileSmall);
+
   // A picture on disk in one size gets the other here, since titles can ask
   // for either.
   AddMissingIconSize(XTileType::kGamerTile, XTileType::kGamerTileSmall);
   AddMissingIconSize(XTileType::kPersonalGamerTile,
                      XTileType::kPersonalGamerTileSmall);
+}
+
+UserProfile::UserProfile(const uint64_t xuid,
+                         const X_XAMACCOUNTINFO* account_info,
+                         const std::filesystem::path& path,
+                         const uint32_t title_id)
+    : xuid_(xuid), account_info_(*account_info) {
+  auto read_gpd = [&path](uint32_t id) {
+    return xe::filesystem::ReadAllBytes(path / fmt::format("{:08X}.gpd", id));
+  };
+  dashboard_gpd_ = GpdInfoProfile(read_gpd(kDashboardID));
+  if (title_id != kDashboardID) {
+    games_gpd_.emplace(title_id, GpdInfoTitle(title_id, read_gpd(title_id)));
+  }
 }
 
 GpdInfo* UserProfile::GetGpd(const uint32_t title_id) {
@@ -126,6 +147,52 @@ void UserProfile::AddMissingIconSize(XTileType large_type,
     profile_images_.insert_or_assign(has_large ? small_type : large_type,
                                      std::move(resized));
   }
+}
+
+std::span<const uint8_t> DefaultProfileIcon(bool small_icon) {
+  namespace icon = xe::ui::embedded_app_icon;
+  if (small_icon) {
+    return {icon::_32_png_data, icon::_32_png_size};
+  }
+  return {icon::_64_png_data, icon::_64_png_size};
+}
+
+std::span<const uint8_t> UserProfile::GetProfileIcon(
+    XTileType icon_type) const {
+  auto find = [this](XTileType type) -> std::span<const uint8_t> {
+    const auto it = profile_images_.find(type);
+    return it != profile_images_.cend() ? std::span<const uint8_t>(it->second)
+                                        : std::span<const uint8_t>();
+  };
+  if (const auto icon = find(icon_type); !icon.empty()) {
+    return icon;
+  }
+  bool small_icon;
+  switch (icon_type) {
+    case XTileType::kGamerTile:
+    case XTileType::kLocalGamerTile:
+    case XTileType::kPersonalGamerTile:
+      small_icon = false;
+      break;
+    case XTileType::kGamerTileSmall:
+    case XTileType::kLocalGamerTileSmall:
+    case XTileType::kPersonalGamerTileSmall:
+      small_icon = true;
+      break;
+    default:
+      return {};
+  }
+  const std::array<XTileType, 2> others =
+      small_icon
+          ? std::array{XTileType::kGamerTileSmall,
+                       XTileType::kPersonalGamerTileSmall}
+          : std::array{XTileType::kGamerTile, XTileType::kPersonalGamerTile};
+  for (const XTileType type : others) {
+    if (const auto icon = find(type); !icon.empty()) {
+      return icon;
+    }
+  }
+  return DefaultProfileIcon(small_icon);
 }
 
 void UserProfile::ClearProfileIcon(XTileType icon_type) {

@@ -13,10 +13,37 @@
 #include <cmath>
 #include <cstring>
 
+#include "xenia/base/math.h"
+#include "xenia/base/memory.h"
 #include "xenia/gpu/gpu_flags.h"
 
 namespace xe {
 namespace gpu {
+
+namespace {
+// magnitude / (2^bits - 1) truncated toward zero: the bits of the magnitude,
+// shifted up to its leading 1, repeat through the mantissa.
+float NormalizedToFloat(uint32_t magnitude, uint32_t bits) {
+  if (!magnitude || magnitude >= UINT32_MAX >> (32 - bits)) {
+    return magnitude ? 1.0f : 0.0f;
+  }
+  uint32_t msb = 31 - xe::lzcnt(magnitude);
+  uint32_t normalized = magnitude << (bits - 1 - msb);
+  uint32_t mantissa = 0;
+  for (int32_t shift = 24 - int32_t(bits); shift > -int32_t(bits);
+       shift -= int32_t(bits)) {
+    mantissa |= shift >= 0 ? normalized << shift : normalized >> -shift;
+  }
+  return xe::memory::Reinterpret<float>(((msb + 126 - bits) << 23) + mantissa);
+}
+
+// value / (2^(bits - 1) - 1) truncated toward zero, clamped to -1.
+float SignedNormalizedToFloat(int32_t value, uint32_t bits) {
+  float magnitude = NormalizedToFloat(
+      value < 0 ? 0 - uint32_t(value) : uint32_t(value), bits - 1);
+  return value < 0 ? -magnitude : magnitude;
+}
+}  // namespace
 
 void ShaderInterpreter::Execute() {
   // For more consistency between invocations in case of a malformed shader.
@@ -465,7 +492,8 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
       } break;
       case ucode::AluVectorOpcode::kDp4: {
         vector_result[0] = 0.0f;
-        for (uint32_t i = 0; i < 4; ++i) {
+        // From w down to x, swapping the z and w terms keeps the result.
+        for (uint32_t i = 4; i-- > 0;) {
           // Direct3D 9 behavior (0 or denormal * anything = +0).
           // Doing the addition even for zero operands because +0 + -0 must be
           // +0.
@@ -478,7 +506,7 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
       } break;
       case ucode::AluVectorOpcode::kDp3: {
         vector_result[0] = 0.0f;
-        for (uint32_t i = 0; i < 3; ++i) {
+        for (uint32_t i = 3; i-- > 0;) {
           // Direct3D 9 behavior (0 or denormal * anything = +0).
           // Doing the addition even for zero operands because +0 + -0 must be
           // +0.
@@ -491,15 +519,14 @@ void ShaderInterpreter::ExecuteAluInstruction(ucode::AluInstruction instr) {
       } break;
       case ucode::AluVectorOpcode::kDp2Add: {
         // Doing the addition even for zero operands because +0 + -0 must be +0.
-        vector_result[0] = 0.0f;
-        for (uint32_t i = 0; i < 2; ++i) {
+        vector_result[0] = 0.0f + vector_operands[2][0];
+        for (uint32_t i = 2; i-- > 0;) {
           // Direct3D 9 behavior (0 or denormal * anything = +0).
           vector_result[0] +=
               (vector_operands[0][i] && vector_operands[1][i])
                   ? vector_operands[0][i] * vector_operands[1][i]
                   : 0.0f;
         }
-        vector_result[0] += vector_operands[2][0];
         replicate_vector_result_x = true;
       } break;
       case ucode::AluVectorOpcode::kCube: {
@@ -1159,30 +1186,14 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(
       case xenos::VertexFormat::k_32_32_32_32: {
         if (instr.is_signed()) {
           for (uint32_t i = 0; i < 4; ++i) {
-            result[i] = float(int32_t(data[i]));
-          }
-          if (instr.is_normalized()) {
-            if (instr.signed_rf_mode() ==
-                xenos::SignedRepeatingFractionMode::kNoZero) {
-              for (uint32_t i = 0; i < 4; ++i) {
-                result[i] = (result[i] + 0.5f) / 2147483647.5f;
-              }
-            } else {
-              for (uint32_t i = 0; i < 4; ++i) {
-                result[i] /= 2147483647.0f;
-                // No need to clamp to -1 if signed - the smallest value will be
-                // -2^23 / 2^23 due to rounding.
-              }
-            }
+            result[i] = instr.is_normalized()
+                            ? SignedNormalizedToFloat(int32_t(data[i]), 32)
+                            : float(int32_t(data[i]));
           }
         } else {
           for (uint32_t i = 0; i < 4; ++i) {
-            result[i] = float(data[i]);
-          }
-          if (instr.is_normalized()) {
-            for (uint32_t i = 0; i < 4; ++i) {
-              result[i] /= 4294967295.0f;
-            }
+            result[i] = instr.is_normalized() ? NormalizedToFloat(data[i], 32)
+                                              : float(data[i]);
           }
         }
       } break;
@@ -1212,25 +1223,12 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(
                             (32 - packed_width));
         }
         if (instr.is_normalized()) {
-          if (instr.signed_rf_mode() ==
-              xenos::SignedRepeatingFractionMode::kNoZero) {
-            for (uint32_t i = 0; i < 4; ++i) {
-              if (!(packed_components & (UINT32_C(1) << i))) {
-                continue;
-              }
-              result[i] = (result[i] + 0.5f) * 2.0f /
-                          float((UINT32_C(1) << packed_widths[i]) - 1);
+          for (uint32_t i = 0; i < 4; ++i) {
+            if (!(packed_components & (UINT32_C(1) << i))) {
+              continue;
             }
-          } else {
-            for (uint32_t i = 0; i < 4; ++i) {
-              if (!(packed_components & (UINT32_C(1) << i))) {
-                continue;
-              }
-              result[i] = std::max(
-                  -1.0f,
-                  result[i] /
-                      float((UINT32_C(1) << (packed_widths[i] - 1)) - 1));
-            }
+            result[i] =
+                SignedNormalizedToFloat(int32_t(result[i]), packed_widths[i]);
           }
         }
       } else {
@@ -1247,7 +1245,8 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(
             if (!(packed_components & (UINT32_C(1) << i))) {
               continue;
             }
-            result[i] /= float((UINT32_C(1) << packed_widths[i]) - 1);
+            result[i] =
+                NormalizedToFloat(uint32_t(result[i]), packed_widths[i]);
           }
         }
       }

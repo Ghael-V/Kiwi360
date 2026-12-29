@@ -11,8 +11,10 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
@@ -29,6 +31,7 @@
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/net/internet_transport.h"
 #include "xenia/ui/file_picker.h"
+#include "xenia/ui/http_download.h"
 #include "xenia/ui/redist_installer_wx.h"
 #include "xenia/ui/window.h"
 #include "xenia/ui/window_listener.h"
@@ -43,16 +46,10 @@
 #else
 #include "xenia/apu/sdl/sdl_audio_system.h"
 #endif  // XE_PLATFORM_ANDROID
-#if XE_PLATFORM_WIN32
-#include "xenia/apu/xaudio2/xaudio2_audio_system.h"
-#endif  // XE_PLATFORM_WIN32
 
 // Available graphics systems:
 #include "xenia/gpu/null/null_graphics_system.h"
 #include "xenia/gpu/vulkan/vulkan_graphics_system.h"
-#if XE_PLATFORM_WIN32
-#include "xenia/gpu/d3d12/d3d12_graphics_system.h"
-#endif  // XE_PLATFORM_WIN32
 #if XE_PLATFORM_MAC
 #include "xenia/gpu/metal/metal_graphics_system.h"
 #endif  // XE_PLATFORM_MAC
@@ -119,6 +116,7 @@ DECLARE_uint32(launch_flags);
 DECLARE_string(launch_data);
 DECLARE_string(launch_xbox_disc);
 DECLARE_string(launch_package);
+DECLARE_string(launch_back_uri);
 
 #if XE_PLATFORM_WIN32 && XE_ARCH_AMD64 == 1
 DEFINE_bool(enable_rdrand_ntdll_patch, false,
@@ -333,6 +331,12 @@ class EmulatorApp final : public xe::ui::WindowedApp {
   void EmulatorThread();
   void ShutdownEmulatorThreadFromUIThread();
 
+  // What the emulator downloads through, for one thread at a time.
+#if !XE_PLATFORM_ANDROID
+  std::unique_ptr<ui::HttpDownloader> downloader_;
+  std::mutex downloader_mutex_;
+#endif  // !XE_PLATFORM_ANDROID
+
   std::unique_ptr<Emulator> emulator_;
   std::unique_ptr<EmulatorWindow> emulator_window_;
 
@@ -357,9 +361,6 @@ EmulatorApp::~EmulatorApp() {
 std::unique_ptr<apu::AudioSystem> EmulatorApp::CreateAudioSystem(
     cpu::Processor* processor) {
   Factory<apu::AudioSystem, cpu::Processor*> factory;
-#if XE_PLATFORM_WIN32
-  factory.Add<apu::xaudio2::XAudio2AudioSystem>("xaudio2");
-#endif  // XE_PLATFORM_WIN32
 #if XE_PLATFORM_ANDROID
   factory.Add<apu::kiwi_aaudio::AAudioAudioSystem>("aaudio");
 #else
@@ -370,70 +371,6 @@ std::unique_ptr<apu::AudioSystem> EmulatorApp::CreateAudioSystem(
 }
 
 std::unique_ptr<gpu::GraphicsSystem> EmulatorApp::CreateGraphicsSystem() {
-  // While Vulkan is supported by a large variety of operating systems (Windows,
-  // GNU/Linux, Android, also via the MoltenVK translation layer on top of Metal
-  // on macOS and iOS), please don't remove platform-specific GPU backends from
-  // Xenia.
-  //
-  // Regardless of the operating system, having multiple options provides more
-  // stability to users. In case of driver issues, users may try switching
-  // between the available backends. For example, in June 2022, on Nvidia Ampere
-  // (RTX 30xx), Xenia had synchronization issues that resulted in flickering,
-  // most prominently in 4D5307E6, on Direct3D 12 - but the same issue was not
-  // reproducible in the Vulkan backend, however, it used ImageSampleExplicitLod
-  // with explicit gradients for cubemaps, which triggered a different driver
-  // bug on Nvidia (every 1 out of 2x2 pixels receiving junk).
-  //
-  // Specifically on Microsoft platforms, there are a few reasons why supporting
-  // Direct3D 12 is desirable rather than limiting Xenia to Vulkan only:
-  // - Wider hardware support for Direct3D 12 on x86 Windows desktops.
-  //   Direct3D 12 requires the minimum of Nvidia Fermi, or, with a pre-2021
-  //   driver version, Intel HD Graphics 4200. Vulkan, however, is supported
-  //   only starting with Nvidia Kepler and a much more recent Intel UHD
-  //   Graphics generation.
-  // - Wider hardware support on other kinds of Microsoft devices. The Xbox One
-  //   and the Xbox Series X|S only support Direct3D as the GPU API in their UWP
-  //   runtime, and only version 12 can be granted expanded resource access.
-  //   Qualcomm, as of June 2022, also doesn't provide a Vulkan implementation
-  //   for their Arm-based Windows devices, while Direct3D 12 is available.
-  // - As of June 2022, AMD also refuses to implement the
-  //   VK_EXT_fragment_shader_interlock Vulkan extension in their drivers, as
-  //   well as its OpenGL counterpart, which is heavily utilized for accurate
-  //   support of Xenos render target formats that don't have PC equivalents
-  //   (8_8_8_8_GAMMA, 2_10_10_10_FLOAT, 16_16 and 16_16_16_16 with -32 to 32
-  //   range, D24FS8) with correct blending. Direct3D 12, however, requires
-  //   support for similar functionality (rasterizer-ordered views) on the
-  //   feature level 12_1, and the AMD driver implements it on Direct3D, as well
-  //   as raster order groups in their Metal driver.
-  //
-  // Additionally, different host GPU APIs receive feature support at different
-  // paces. VK_EXT_fragment_shader_interlock first appeared in 2019, for
-  // instance, while Xenia had been taking advantage of rasterizer-ordered views
-  // on Direct3D 12 for over half a year at that point (they have existed in
-  // Direct3D 12 since the first version).
-  //
-  // MoltenVK on top Metal also has its flaws and limitations. Metal, for
-  // instance, as of June 2022, doesn't provide a switch for primitive restart,
-  // while Vulkan does - so MoltenVK is not completely transparent to Xenia,
-  // many of its issues that may be not very obvious (unlike when the Metal API
-  // is used directly) should be taken into account in Xenia. Also, as of June
-  // 2022, MoltenVK translates SPIR-V shaders into the C++-based Metal Shading
-  // Language rather than AIR directly, which likely massively increases
-  // pipeline object creation time - and Xenia translates shaders and creates
-  // pipelines when they're first actually used for a draw command by the game,
-  // thus it can't precompile anything that hasn't ever been encountered before
-  // there's already no time to waste.
-  //
-  // Very old hardware (Direct3D 10 level) is also not supported by most Vulkan
-  // drivers. However, in the future, Xenia may be ported to it using the
-  // Direct3D 11 API with the feature level 10_1 or 10_0. OpenGL, however, had
-  // been lagging behind Direct3D prior to versions 4.x, and didn't receive
-  // compute shaders until a 4.2 extension (while 4.2 already corresponds
-  // roughly to Direct3D 11 features) - and replacing Xenia compute shaders with
-  // transform feedback / stream output is not always trivial (in particular,
-  // will need to rely on GL_ARB_transform_feedback3 for skipping over memory
-  // locations that shouldn't be overwritten).
-  //
   // For maintainability, as much implementation code as possible should be
   // placed in `xe::gpu` and shared between the backends rather than duplicated
   // between them.
@@ -442,9 +379,6 @@ std::unique_ptr<gpu::GraphicsSystem> EmulatorApp::CreateGraphicsSystem() {
     return std::make_unique<gpu::null::NullGraphicsSystem>();
   }
   Factory<gpu::GraphicsSystem> factory;
-#if XE_PLATFORM_WIN32
-  factory.Add<gpu::d3d12::D3D12GraphicsSystem>("d3d12");
-#endif  // XE_PLATFORM_WIN32
   factory.Add<gpu::vulkan::VulkanGraphicsSystem>("vulkan");
 #if XE_PLATFORM_MAC
   factory.Add<gpu::metal::MetalGraphicsSystem>("metal");
@@ -460,11 +394,6 @@ std::unique_ptr<gpu::GraphicsSystem> EmulatorApp::CreateGraphicsSystem() {
         "feature.\n"
         "\n"
 #else
-#if XE_PLATFORM_WIN32
-        "For Direct3D 12, at least Windows 10 is required, and the GPU must be "
-        "compatible with Direct3D 12 feature level 11_0.\n"
-        "\n"
-#endif  // XE_PLATFORM_WIN32
         "For Vulkan, the Vulkan runtime must be installed, and the GPU must "
         "support at least Vulkan 1.0. The Vulkan runtime can be downloaded at "
         "https://vulkan.lunarg.com/sdk/home.\n"
@@ -605,6 +534,15 @@ bool EmulatorApp::OnInitialize() {
   // Create the emulator but don't initialize so we can setup the window.
   emulator_ =
       std::make_unique<Emulator>("", storage_root, content_root, cache_root);
+#if !XE_PLATFORM_ANDROID
+  // Kiwi360: no wx downloader on Android; Live file downloads stay off there.
+  downloader_ = std::make_unique<ui::HttpDownloader>();
+  emulator_->set_downloader(
+      [this](const std::string& url, std::vector<uint8_t>& out) {
+        std::lock_guard lock(downloader_mutex_);
+        return downloader_->DownloadToMemory(url, out);
+      });
+#endif  // !XE_PLATFORM_ANDROID
 
 #if XE_PLATFORM_WIN32 && XE_ARCH_AMD64 == 1
   if (cvars::enable_rdrand_ntdll_patch) {
@@ -651,7 +589,15 @@ void EmulatorApp::OnDestroy() {
   // The profiler needs to shut down before the graphics context.
   Profiler::Shutdown();
 
-  // The exit below skips what tells other instances this one is going.
+  // The exit below skips what sends the last scores and tells other instances
+  // this one is going.
+  if (emulator_ && emulator_->kernel_state()) {
+    if (auto xam =
+            emulator_->kernel_state()->GetKernelModule<kernel::xam::XamModule>(
+                "xam.xex")) {
+      xam->FinishLeaderboards();
+    }
+  }
   net::LeaveInternet(std::chrono::seconds(1));
 
   // TODO(DrChat): Remove this code and do a proper exit.
@@ -665,6 +611,13 @@ void EmulatorApp::EmulatorThread() {
 
   xe::threading::set_name("Emulator");
   Profiler::ThreadEnter("Emulator");
+
+#if !XE_PLATFORM_ANDROID
+  // Kiwi360: the Android app has its own updater.
+  if (emulator_window_->CheckForAppUpdateAtStartup()) {
+    return;
+  }
+#endif  // !XE_PLATFORM_ANDROID
 
   // Setup is bare-essentials only (memory/cpu/kernel/vfs/input shell). The
   // factories are stored for SetupSubsystems, which runs at first title
@@ -738,7 +691,7 @@ void EmulatorApp::EmulatorThread() {
 
   emulator_->on_before_shutdown.AddListener([this]() {
     // Tear down presenter painting while the graphics system is still alive,
-    // so the D3D12 immediate drawer can release its resources cleanly.
+    // so the immediate drawer can release its resources cleanly.
     app_context().CallInUIThreadSynchronous([this]() {
       emulator_window_->ShutdownGraphicsSystemPresenterPainting();
     });
@@ -787,6 +740,7 @@ void EmulatorApp::EmulatorThread() {
   if (!cvars::launch_xbox_disc.empty()) {
     emulator_->InsertXboxGame(xe::to_path(cvars::launch_xbox_disc));
   }
+  emulator_->set_back_uri(cvars::launch_back_uri);
 
   if (!path.empty()) {
     // Normalize the path and make absolute.

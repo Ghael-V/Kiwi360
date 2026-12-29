@@ -26,6 +26,7 @@
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
+#include "xenia/kernel/xam/xam_state.h"
 #include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_error.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_memory.h"
@@ -33,6 +34,7 @@
 #include "xenia/kernel/xevent.h"
 #include "xenia/kernel/xsocket.h"
 #include "xenia/kernel/xthread.h"
+#include "xenia/net/title_servers/query_search.h"
 #include "xenia/xbox.h"
 
 #ifdef XE_PLATFORM_WIN32
@@ -98,6 +100,7 @@ constexpr uint8_t XNET_XNQOSINFO_COMPLETE = 0x01;
 constexpr uint8_t XNET_XNQOSINFO_TARGET_CONTACTED = 0x02;
 constexpr uint8_t XNET_XNQOSINFO_TARGET_DISABLED = 0x04;
 constexpr uint8_t XNET_XNQOSINFO_DATA_RECEIVED = 0x08;
+constexpr uint8_t XNET_XNQOSINFO_PARTIAL_COMPLETE = 0x10;
 
 struct XNQOS {
   xe::be<uint32_t> count;
@@ -266,6 +269,25 @@ dword_result_t XNetLogonGetMachineID_entry(lpqword_t machine_id_ptr) {
 }
 DECLARE_XAM_EXPORT1(XNetLogonGetMachineID, kNetworking, kImplemented);
 
+// The logon state, with the SGADDR titles put in their Live requests and the
+// error of the last failed logon. There is no security gateway so the SGADDR
+// is zeros.
+dword_result_t NetDll_XnpLogonGetStatus_entry(dword_t caller,
+                                              lpvoid_t sgaddr_ptr,
+                                              lpdword_t error_ptr) {
+  constexpr uint32_t kLoggedOff = 1;
+  constexpr uint32_t kLoggedOn = 6;
+  constexpr size_t kSgAddrSize = 0x14;
+  if (sgaddr_ptr) {
+    std::memset(sgaddr_ptr, 0, kSgAddrSize);
+  }
+  if (error_ptr) {
+    *error_ptr = 0;
+  }
+  return LiveConnected(kernel_state()) ? kLoggedOn : kLoggedOff;
+}
+DECLARE_XAM_EXPORT1(NetDll_XnpLogonGetStatus, kNetworking, kImplemented);
+
 dword_result_t NetDll_XNetGetOpt_entry(dword_t one, dword_t option_id,
                                        lpvoid_t buffer_ptr,
                                        lpdword_t buffer_size) {
@@ -373,7 +395,8 @@ DECLARE_XAM_EXPORT1(NetDll_WSACleanup, kNetworking, kImplemented);
 dword_result_t NetDll_WSAGetLastError_entry() {
   return XThread::GetLastError();
 }
-DECLARE_XAM_EXPORT1(NetDll_WSAGetLastError, kNetworking, kImplemented);
+DECLARE_XAM_EXPORT2(NetDll_WSAGetLastError, kNetworking, kImplemented,
+                    kHighFrequency);
 
 dword_result_t NetDll_WSARecvFrom_entry(
     dword_t caller, dword_t socket_handle, pointer_t<XWSABUF> buffers_ptr,
@@ -549,8 +572,8 @@ dword_result_t NetDll_WSAWaitForMultipleEvents_entry(dword_t num_events,
   // The signaled event's index, WSA_WAIT_TIMEOUT or WSA_WAIT_IO_COMPLETION.
   return result;
 }
-DECLARE_XAM_EXPORT2(NetDll_WSAWaitForMultipleEvents, kNetworking, kImplemented,
-                    kBlocking);
+DECLARE_XAM_EXPORT3(NetDll_WSAWaitForMultipleEvents, kNetworking, kImplemented,
+                    kBlocking, kHighFrequency);
 
 dword_result_t NetDll_WSACreateEvent_entry() {
   auto ev = object_ref<XEvent>(new XEvent(kernel_state()));
@@ -687,12 +710,16 @@ dword_result_t XNetLogonGetTitleID_entry(dword_t caller, lpvoid_t params) {
 }
 DECLARE_XAM_EXPORT1(XNetLogonGetTitleID, kNetworking, kImplemented);
 
+// |address| in dotted form.
+static std::string DottedAddress(uint32_t address) {
+  return fmt::format("{}.{}.{}.{}", address >> 24, (address >> 16) & 0xFF,
+                     (address >> 8) & 0xFF, address & 0xFF);
+}
+
 dword_result_t NetDll_XNetInAddrToString_entry(dword_t caller, dword_t in_addr,
                                                lpstring_t string_out,
                                                dword_t string_size) {
-  const std::string text =
-      fmt::format("{}.{}.{}.{}", in_addr >> 24, (in_addr >> 16) & 0xFF,
-                  (in_addr >> 8) & 0xFF, in_addr & 0xFF);
+  const std::string text = DottedAddress(in_addr);
   if (string_out && string_size) {
     const size_t count = std::min<size_t>(text.size(), string_size - 1);
     std::memcpy(string_out, text.data(), count);
@@ -749,6 +776,64 @@ dword_result_t NetDll_XNetInAddrToXnAddr_entry(dword_t caller, dword_t in_addr,
   return result;
 }
 DECLARE_XAM_EXPORT1(NetDll_XNetInAddrToXnAddr, kNetworking, kImplemented);
+
+// Maps the title server at |server| for |service_id| to an address. Titles
+// reach only the listed servers.
+static uint32_t TitleServerToInAddr(uint32_t server, uint32_t service_id,
+                                    lpdword_t in_addr) {
+  auto xnet = GetXNet(kernel_state());
+  if (!xnet) {
+    return uint32_t(X_WSAError::X_WSANOTINITIALISED);
+  }
+  // Title servers are reached through Live.
+  if (!LiveConnected(kernel_state())) {
+    return net::kWsaAccessDenied;
+  }
+  if (!in_addr) {
+    return 10014;  // WSAEFAULT
+  }
+  const auto listed = ListTitleServers(kernel_state());
+  if (std::none_of(listed.begin(), listed.end(),
+                   [server](const ListedTitleServer& listed_server) {
+                     return listed_server.address == server;
+                   })) {
+    XELOGW(
+        "Title servers: refusing {} for service {:08X}, not in "
+        "network_title_servers",
+        DottedAddress(server), service_id);
+    return net::kWsaAccessDenied;
+  }
+  uint32_t secure = 0;
+  const uint32_t result = xnet->MapServer(server, service_id, secure);
+  if (!result) {
+    *in_addr = secure;
+  }
+  return result;
+}
+
+// For a server titles get from XTitleServerCreateEnumerator.
+dword_result_t NetDll_XNetServerToInAddr_entry(dword_t caller, dword_t server,
+                                               dword_t service_id,
+                                               lpdword_t in_addr) {
+  return TitleServerToInAddr(server, service_id, in_addr);
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetServerToInAddr, kNetworking, kImplemented);
+
+// For a server's address titles get from XOnlineQuerySearch.
+dword_result_t NetDll_XNetTsAddrToInAddr_entry(dword_t caller, lpvoid_t address,
+                                               dword_t service_id,
+                                               lpvoid_t key_id,
+                                               lpdword_t in_addr) {
+  if (!address) {
+    return 10014;  // WSAEFAULT
+  }
+  constexpr size_t kSize = net::title_servers::kServerAddressSize;
+  return TitleServerToInAddr(
+      net::title_servers::QueriedServer(
+          std::span<const uint8_t, kSize>(address.as<const uint8_t*>(), kSize)),
+      service_id, in_addr);
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetTsAddrToInAddr, kNetworking, kImplemented);
 
 dword_result_t NetDll_XNetGetSystemLinkPort_entry(dword_t caller,
                                                   lpword_t port) {
@@ -891,6 +976,8 @@ dword_result_t NetDll_XNetDnsLookup_entry(dword_t caller, lpstring_t host,
     auto dns_guest = kernel_memory()->SystemHeapAlloc(sizeof(XNDNS));
     std::memcpy(kernel_memory()->TranslateVirtual(dns_guest), &result,
                 sizeof(XNDNS));
+    kernel_state()->GetKernelModule<XamModule>("xam.xex")->AddXNetBlock(
+        XamModule::XNetBlock::kDns, dns_guest);
     *pdns = dns_guest;
   }
   if (event_handle) {
@@ -908,10 +995,15 @@ dword_result_t NetDll_XNetDnsRelease_entry(dword_t caller,
   if (!dns) {
     return X_STATUS_INVALID_PARAMETER;
   }
+  // A block the title did not get from XNet stays the title's.
+  if (!kernel_state()->GetKernelModule<XamModule>("xam.xex")->RemoveXNetBlock(
+          XamModule::XNetBlock::kDns, dns.guest_address())) {
+    return 0;
+  }
   kernel_memory()->SystemHeapFree(dns.guest_address());
   return 0;
 }
-DECLARE_XAM_EXPORT1(NetDll_XNetDnsRelease, kNetworking, kStub);
+DECLARE_XAM_EXPORT1(NetDll_XNetDnsRelease, kNetworking, kImplemented);
 
 // Live's QoS service is probed this many times.
 constexpr uint16_t kQosServiceProbes = 24;
@@ -949,8 +1041,12 @@ dword_result_t NetDll_XNetQosServiceLookup_entry(dword_t caller, dword_t flags,
   std::memset(qos, 0, sizeof(XNQOS));
   qos->count = 1;
   auto& info = qos->info[0];
-  info.flags = XNET_XNQOSINFO_COMPLETE | XNET_XNQOSINFO_TARGET_CONTACTED;
+  // A finished service lookup keeps the partial flag, which titles test for.
+  info.flags = XNET_XNQOSINFO_COMPLETE | XNET_XNQOSINFO_TARGET_CONTACTED |
+               XNET_XNQOSINFO_PARTIAL_COMPLETE;
   ReportLanTarget(info, kQosServiceProbes);
+  kernel_state()->GetKernelModule<XamModule>("xam.xex")->AddXNetBlock(
+      XamModule::XNetBlock::kQos, qos_guest);
   *qos_ptr = qos_guest;
   if (event_handle) {
     if (auto event = kernel_state()->object_table()->LookupObject<XEvent>(
@@ -1011,6 +1107,8 @@ dword_result_t NetDll_XNetQosLookup_entry(
   for (uint32_t i = xnaddr_count; i < count; ++i) {
     qos->info[i].flags = XNET_XNQOSINFO_COMPLETE;
   }
+  kernel_state()->GetKernelModule<XamModule>("xam.xex")->AddXNetBlock(
+      XamModule::XNetBlock::kQos, qos_guest);
   *qos_ptr = qos_guest;
   object_ref<XEvent> event;
   if (event_handle) {
@@ -1070,6 +1168,11 @@ dword_result_t NetDll_XNetQosRelease_entry(dword_t caller,
   if (!qos) {
     return X_STATUS_INVALID_PARAMETER;
   }
+  // A block the title did not get from XNet stays the title's.
+  if (!kernel_state()->GetKernelModule<XamModule>("xam.xex")->RemoveXNetBlock(
+          XamModule::XNetBlock::kQos, qos.guest_address())) {
+    return 0;
+  }
   if (auto xnet = GetXNet(kernel_state())) {
     xnet->CancelQos(qos.guest_address());
   }
@@ -1116,34 +1219,41 @@ dword_result_t NetDll_inet_addr_entry(lpstring_t addr_ptr) {
 }
 DECLARE_XAM_EXPORT1(NetDll_inet_addr, kNetworking, kImplemented);
 
-dword_result_t XampXAuthStartup_entry(pointer_t<XAUTH_SETTINGS> setttings) {
-  // TODO: save setttings for use later, save current count of setttings, use
-  // ExRegisterTitleTerminateNotification with priority = 0x6c000001 and
-  // notification_routine set to some xam function and create true. call again
-  // with create false and set registor values to zero after. also checks a pre
-  // set overlapped if result = X_ERROR_IO_PENDING and if true call
-  // XMsgCancelIORequest for that overlap with wait true
-  if (setttings->SizeOfStruct != 8) {
+dword_result_t XampXAuthStartup_entry(pointer_t<XAUTH_SETTINGS> settings) {
+  if (settings->SizeOfStruct != 8) {
     return 0x80158401;
   }
-
-  return 0x80158406;
+  auto xam_state = kernel_state()->xam_state();
+  std::lock_guard<std::mutex> lock(xam_state->xauth_mutex_);
+  // A second start only counts, with a success code of its own.
+  if (xam_state->xauth_start_count_ > 0) {
+    xam_state->xauth_start_count_++;
+    return 0x00158401;
+  }
+  xam_state->xauth_title_buffer_ = settings->title_buffer;
+  // XAuth only starts with a profile signed in to Live.
+  if (!LiveProfileSignedIn(kernel_state())) {
+    return 0x80158406;
+  }
+  xam_state->xauth_start_count_ = 1;
+  return X_ERROR_SUCCESS;
 }
 DECLARE_XAM_EXPORT1(XampXAuthStartup, kNetworking, kStub);
 
 void XampXAuthShutdown_entry(lpdword_t xauth_count_ptr) {
-  // reduce xauth_count by 1 and return current count. if xauth_count = 0 then
-  // check a pre set overlapped if result = X_ERROR_IO_PENDING and if true call
-  // XMsgCancelIORequest for that overlap with wait true, next call
-  // ExRegisterTitleTerminateNotification with same registor as XampXAuthStartup
-  // with create set false
-  *xauth_count_ptr = 0;
+  auto xam_state = kernel_state()->xam_state();
+  std::lock_guard<std::mutex> lock(xam_state->xauth_mutex_);
+  const int32_t count = --xam_state->xauth_start_count_;
+  if (xauth_count_ptr) {
+    *xauth_count_ptr = static_cast<uint32_t>(count);
+  }
 }
 DECLARE_XAM_EXPORT1(XampXAuthShutdown, kNetworking, kStub);
 
 dword_result_t XampXAuthGetTitleBuffer_entry() {
-  // returns title buffer set by XampXAuthStartup, non-zero causes crash
-  return 0;
+  auto xam_state = kernel_state()->xam_state();
+  std::lock_guard<std::mutex> lock(xam_state->xauth_mutex_);
+  return xam_state->xauth_title_buffer_;
 }
 DECLARE_XAM_EXPORT1(XampXAuthGetTitleBuffer, kNetworking, kStub);
 
@@ -1770,7 +1880,7 @@ dword_result_t NetDll_recvfrom_entry(dword_t caller, dword_t socket_handle,
 
   return ret;
 }
-DECLARE_XAM_EXPORT1(NetDll_recvfrom, kNetworking, kImplemented);
+DECLARE_XAM_EXPORT2(NetDll_recvfrom, kNetworking, kImplemented, kHighFrequency);
 
 dword_result_t NetDll_send_entry(dword_t caller, dword_t socket_handle,
                                  lpvoid_t buf_ptr, dword_t buf_len,

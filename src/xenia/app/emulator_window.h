@@ -16,9 +16,11 @@
 #include <unordered_set>
 #include <vector>
 
+#include "xenia/app/app_update.h"
 #include "xenia/app/game_library.h"
 #include "xenia/emulator.h"
 #include "xenia/gpu/command_processor.h"
+#include "xenia/kernel/voice_devices.h"
 #include "xenia/kernel/xam/indie_game.h"
 #include "xenia/ui/imgui_audio_dialog.h"
 #include "xenia/ui/imgui_confirm_dialog.h"
@@ -98,6 +100,11 @@ class EmulatorWindow {
   ui::Window* window() const { return window_.get(); }
   ui::ImGuiDrawer* imgui_drawer() const { return imgui_drawer_.get(); }
 
+  // The choices a settings dropdown offers for a cvar while it shows |value|,
+  // empty if the cvar isn't edited with one.
+  std::vector<std::string> GetSettingChoices(const std::string& name,
+                                             const std::string& value);
+
   ui::Presenter* GetGraphicsSystemPresenter() const;
   void SetupGraphicsSystemPresenterPainting();
   void ShutdownGraphicsSystemPresenterPainting();
@@ -105,14 +112,21 @@ class EmulatorWindow {
   void OnEmulatorInitialized();
 
   // Starts a new xenia process continuing this session with |args|, then
-  // |target| (UTF-8, empty for the game list). Returns whether it started.
+  // |target| (UTF-8, empty for the game list). |program| starts in place of
+  // this executable when given. Returns whether it started.
   bool SpawnEmulatorProcess(const std::vector<std::string>& args,
-                            const std::string& target);
+                            const std::string& target,
+                            const std::filesystem::path& program = {});
+  // Offers a newer release at most once a day, before the emulator is set up.
+  // Off the UI thread. True when this process is quitting to start the update.
+  bool CheckForAppUpdateAtStartup();
   // With |boot_animation| the boot animation plays before the title starts.
   void LaunchTitleInNewProcess(const std::filesystem::path& path_to_file,
                                bool boot_animation = false);
+  // |launch_data| is for a title that replaces the running one.
   xe::X_STATUS RunTitle(const std::filesystem::path& path_to_file,
-                        bool boot_animation = false);
+                        bool boot_animation = false,
+                        std::vector<uint8_t> launch_data = {});
   // Joins the Live session a friend let the user join from Discord, starting
   // its game from the library unless it's running.
   void JoinFromDiscord(const kernel::xam::JoinTicket& ticket);
@@ -122,7 +136,7 @@ class EmulatorWindow {
   // can turn the offer off.
   void OfferTitleUpdate(const std::filesystem::path& path);
   // Notes a title the update index lists while none of its updates is
-  // installed, whether or not the offer is on.
+  // installed, whether or not the offer is on. apply_title_update turns it off.
   void NoteMissingTitleUpdate(uint32_t title_id);
   void UpdateTitle();
 
@@ -242,7 +256,7 @@ class EmulatorWindow {
   void OnMouseUp(const ui::MouseEvent& e);
   void OnMouseMove(const ui::MouseEvent& e);
   void OnMouseWheel(const ui::MouseEvent& e);
-  // The dashboard's mouse input, while it takes the game window's mouse.
+  // The mouse input of a title that takes the game window's mouse.
   kernel::xam::DashMouse* GetDashMouse() const;
   bool HasOpenDialogs() const;
   // The mouse as fractions of the guest output, clamped to it, with whether
@@ -250,6 +264,12 @@ class EmulatorWindow {
   bool GetGuestOutputMousePosition(const ui::MouseEvent& e, float& x_out,
                                    float& y_out, bool& inside_out) const;
   void FileClose();
+  // Whether leaving the running title by hand goes to the dashboard, which
+  // itself leaves for the game list.
+  bool ReturnsToDashboard() const;
+  const char* GetReturnLabel() const;
+  void ConfirmReturn();
+  void ConfirmStopTitle(const char* title, bool to_dashboard);
   void UpdateAddGamesMenuState();
   void UpdateStartDashboardMenuState();
   void InstallContent();
@@ -260,6 +280,12 @@ class EmulatorWindow {
   // Whether the system files were installed.
   bool InstallSystemFiles(const std::filesystem::path& zip_path);
   void DownloadCoverArt();
+  void CheckForAppUpdate();
+  // Offers |release|, and when it gets installed, starts it and quits. At
+  // startup the update starts with this launch's game and options, and going
+  // to the release page also quits, to start the version the user downloads.
+  // True when quitting.
+  bool OfferAppUpdate(const AppRelease& release, bool at_startup);
   void ShowContentDirectory();
   void CpuTimeScalarReset();
   void CpuTimeScalarSetHalf();
@@ -271,6 +297,8 @@ class EmulatorWindow {
   void TogglePerformanceTuningDialog();
   void ToggleDebugSettingsDialog();
   void ToggleContextMenu(bool use_cursor_position = true);
+  // A Guide menu, which ToggleContextMenu closes while it's open.
+  ui::ImGuiContextMenu* CreateGuideMenu();
   void ShowCompatibility();
   void ShowLiveSessions();
   void ShowFAQ();
@@ -329,6 +357,9 @@ class EmulatorWindow {
   // Tells the counts the library got apart from those of a counter since
   // replaced.
   uint64_t session_counts_generation_ = 0;
+  // The library connects to no relays until the user has seen the notice.
+  enum class NetworkNotice { kDone, kPending, kShowing };
+  NetworkNotice network_notice_ = NetworkNotice::kDone;
   std::unique_ptr<WxToolbarState> wx_toolbar_state_;
   // True when the app was started with --target and the title hasn't been
   // explicitly stopped yet — keeps the render pane visible during the gap
@@ -343,6 +374,7 @@ class EmulatorWindow {
   ui::MenuItem* file_stop_menu_item_ = nullptr;
   ui::MenuItem* profile_menu_ = nullptr;
   ui::MenuItem* controllers_menu_ = nullptr;
+  ui::MenuItem* voice_menu_ = nullptr;
   ui::MenuItem* config_menu_ = nullptr;
   ui::MenuItem* tools_menu_ = nullptr;
   ui::MenuItem* audio_menu_ = nullptr;
@@ -364,6 +396,21 @@ class EmulatorWindow {
   // Sync the toolbar's audio icon (bucket) and slider value from cvars::volume.
   void RefreshAudioIcon();
   void ToggleMute();
+  // Syncs the toolbar's microphone icon and tooltip with the USB microphone
+  // selected and whether it's connected.
+  void RefreshMicrophoneIcon();
+  void ShowMicrophonePopupMenu();
+  // Rebuilds the Voice menu and syncs the toolbar's microphone icon.
+  void RefreshVoiceMenu();
+  // Lists the host devices to select for |device|.
+  void PopulateVoiceDeviceMenu(ui::MenuItem* parent,
+                               kernel::VoiceDevice device);
+  // The Guide menu's voice chat menu, and the list of host devices it opens.
+  void ShowVoiceChatMenu();
+  void ShowVoiceChatDeviceMenu(kernel::VoiceDevice device);
+  // An empty name selects none.
+  void SelectVoiceDevice(kernel::VoiceDevice device, const std::string& name);
+  void SelectHeadsetVolume(uint32_t percent);
   void ShowProfilePopupMenu();
   // Show or hide the icon toolbar pane and persist the preference.
   void SetToolbarVisible(bool visible);
@@ -376,6 +423,8 @@ class EmulatorWindow {
   // Counts each title's sessions over the internet while the library is on
   // screen, if the network settings let titles play there.
   void UpdateSessionCounts(bool library_shown);
+  // Explains the connections to the relays, then lets the library make them.
+  void ShowNetworkNotice();
   // Whether xenia may activate its window or move the focus into it on its
   // own: never while hidden (disable_ui) and unattended only while it already
   // has the focus, as nobody asked for it.
@@ -391,7 +440,8 @@ class EmulatorWindow {
   // if a process swap was scheduled (or no title is open).
   bool StopTitleAndReturnToList();
   // StopTitleAndReturnToList, or with DashboardIsHome, starts the dashboard in
-  // place of the title. Returns true when the dashboard is on its way.
+  // place of the title, on the page it was left on. Returns true when the
+  // dashboard is on its way.
   bool StopTitleAndReturnHome();
 };
 

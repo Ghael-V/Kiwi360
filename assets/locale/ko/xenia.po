@@ -1011,10 +1011,6 @@ msgstr "목록에서 제거"
 msgid "Remove this override"
 msgstr "이 재정의 제거"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "렌더링:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1371,19 +1367,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "게임 %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "dxil.dll을 찾을 수 없습니다. Direct3D 12 셰이더에 필요합니다. 지금 다운로드할까요 (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "D3D12Core.dll을 찾을 수 없습니다. Shader Model 6.6에 필요합니다. 지금 다운로드하고 다시 시작할까요 (~35 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "D3D12SDKLayers.dll을 찾을 수 없습니다. Direct3D 12 디버그 레이어에 필요합니다. 지금 다운로드하고 다시 시작할까요 (~35 MB)?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "다운로드에 실패했습니다. 인터넷 연결을 확인하고 다시 시도하세요."
@@ -1404,22 +1387,13 @@ msgstr "설치된 Microsoft Visual C++ 런타임 %u.%u.%u이(가) 이 Xenia 빌�
 msgid "Failed to install the downloaded files."
 msgstr "다운로드한 파일을 설치하지 못했습니다."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "DirectX 12 Agility SDK 런타임을 설치했지만 자동으로 다시 시작하지 못했습니다. Xenia를 다시 시작하세요."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Microsoft Visual C++ 런타임을 설치했지만 자동으로 다시 시작하지 못했습니다. Xenia를 다시 시작하세요."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Direct3D 12 디버그 레이어를 설치했지만 자동으로 다시 시작하지 못했습니다. Xenia를 다시 시작하세요."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "vulkan-1.dll을 찾을 수 없습니다. Vulkan 그래픽 백엔드에 필요합니다. 지금 다운로드할까요 (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1978,3 +1952,128 @@ msgstr "Xbox Live: 연결 안 됨"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: 비활성화됨"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (연결 안 됨)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "마이크"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "마이크: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "마이크: %s (연결 안 됨)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "마이크: 없음"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "다운로드(&D)"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "업데이트 확인…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "업데이트를 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Xenia-edge %s 다운로드 중…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "업데이트를 설치하지 못했습니다."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "업데이트가 설치되었습니다. 사용하려면 Xenia-edge를 다시 시작하세요."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Xenia-edge %s 버전을 사용할 수 있습니다. 현재 버전은 %s입니다."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s이(가) 최신 버전입니다."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Xenia-edge 업데이트"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "다시 표시하지 않음"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "네트워크 사용"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"온라인 멀티플레이어 기능을 지원하기 위해 Xenia Edge는 인터넷의 여러 공개 서버에 연결합니다. 이 서버들은 Nostr 릴레이라고 하며, 각 게임에서 온라인 상태인 다른 플레이어를 찾는 매치메이킹에 사용됩니다. 또한 앱은 현재 온라인 플레이어가 있는 게임을 확인하는 데에도 이 서버들을 사용합니다.\n"
+"\n"
+"연결하는 모든 서버와 마찬가지로 릴레이는 사용자의 IP 주소를 볼 수 있습니다. Live 연결은 P2P 방식이므로 온라인 세션을 맺은 플레이어도 IP 주소를 볼 수 있습니다. 온라인 플레이어 수를 확인하는 것만으로는 다른 플레이어에게 연결되지 않습니다.\n"
+"\n"
+"Live 순위표가 있는 게임의 점수는 게이머태그와 함께 릴레이에 게시되며, 누구나 볼 수 있습니다.\n"
+"\n"
+"로컬 네트워크에서만 플레이하고 공개 서버에 연결하지 않으려면 network_live_local_only를 켜세요. 네트워크 기능을 완전히 끄려면 network_transport = \"off\"로 설정하세요."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge에는 게임 업데이트나 해당 링크가 포함되어 있지 않습니다. 커뮤니티 웹사이트인 XboxUnity(xboxunity.net)에 이 게임의 업데이트가 있는지 확인할 수 있습니다. 업데이트가 있으면 다운로드하도록 선택할 수 있으며, 파일은 XboxUnity에서 직접 제공됩니다.\n"
+"\n"
+"이 기능은 편의를 위해 제공되며, 항상 본인의 콘솔에서 가져온 게임 업데이트를 사용하는 것이 좋습니다. 게임 업데이트가 이미 있으면 파일에서 설치할 수 있습니다."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "헤드셋"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "출력: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "출력: %s (연결 안 됨)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "출력: 없음"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "음성(&E)"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "음량: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "실행 중인 게임을 중지하고 대시보드로 돌아가기"

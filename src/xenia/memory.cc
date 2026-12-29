@@ -381,11 +381,6 @@ bool Memory::Initialize() {
                         kKernelPageTableSize, this, KernelPageTableReadThunk,
                         KernelPageTableWriteThunk);
 
-  // ?
-  uint32_t unk_phys_alloc;
-  heaps_.vA0000000.Alloc(0x340000, 64 * 1024, kMemoryAllocationReserve,
-                         kMemoryProtectNoAccess, true, &unk_phys_alloc);
-
   uint32_t unknown_xex_range;  // Probably hypervisor?
   heaps_.v80000000.Alloc(0x40000, 4 * 1024, kMemoryAllocationCommit,
                          kMemoryProtectRead | kMemoryProtectWrite, false,
@@ -2545,6 +2540,17 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
       // This may be OK.
       XELOGW("BaseHeap::AllocFixed attempting commit on unreserved page");
       allocation_type |= kMemoryAllocationReserve;
+      break;
+    }
+    // Physical ranges overlap on purpose.
+    if (allocation_type ==
+            (kMemoryAllocationReserve | kMemoryAllocationCommit) &&
+        state && heap_type_ != HeapType::kGuestPhysical) {
+      XELOGW(
+          "BaseHeap::AllocFixed reserving {:08X}-{:08X} over the allocation at "
+          "{:08X}",
+          base_address, base_address + size,
+          heap_base_ + page_table_[page_number].base_address * page_size_);
       break;
     }
   }

@@ -1012,10 +1012,6 @@ msgstr "Gỡ khỏi danh sách"
 msgid "Remove this override"
 msgstr "Gỡ ghi đè này"
 
-#: src/xenia/ui/quick_settings_dialog_wx.cc:169
-msgid "Rendering:"
-msgstr "Kết xuất:"
-
 #: src/xenia/ui/advanced_settings_dialog_wx.cc:481
 #: src/xenia/ui/quick_settings_dialog_wx.cc:584
 msgid "Reset all settings to their default values?"
@@ -1369,19 +1365,6 @@ msgstr "macOS"
 msgid "title %08X"
 msgstr "tựa game %08X"
 
-
-#: src/xenia/ui/redist_installer_wx.cc:396
-msgid "dxil.dll not found, required for Direct3D 12 shaders. Download now (~26 MB)?"
-msgstr "Không tìm thấy dxil.dll, cần cho shader Direct3D 12. Tải xuống ngay (~26 MB)?"
-
-#: src/xenia/ui/redist_installer_wx.cc:438
-msgid "D3D12Core.dll not found, required for Shader Model 6.6. Download now (~35 MB) and restart?"
-msgstr "Không tìm thấy D3D12Core.dll, cần cho Shader Model 6.6. Tải xuống ngay (~35 MB) và khởi động lại?"
-
-#: src/xenia/ui/redist_installer_wx.cc:485
-msgid "D3D12SDKLayers.dll not found, required for the Direct3D 12 debug layer. Download now (~35 MB) and restart?"
-msgstr "Không tìm thấy D3D12SDKLayers.dll, cần cho lớp gỡ lỗi Direct3D 12. Tải xuống ngay (~35 MB) và khởi động lại?"
-
 #: src/xenia/ui/redist_installer_wx.cc:358
 msgid "Download failed. Check your internet connection and try again."
 msgstr "Tải xuống thất bại. Kiểm tra kết nối internet và thử lại."
@@ -1402,22 +1385,13 @@ msgstr "Runtime Microsoft Visual C++ %u.%u.%u đã cài đặt cũ hơn phiên b
 msgid "Failed to install the downloaded files."
 msgstr "Không thể cài đặt các tệp đã tải xuống."
 
-#: src/xenia/ui/redist_installer_wx.cc:456
-msgid "Installed the DirectX 12 Agility SDK runtime, but couldn't restart automatically. Please restart Xenia."
-msgstr "Đã cài đặt runtime DirectX 12 Agility SDK, nhưng không thể tự động khởi động lại. Vui lòng khởi động lại Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:781
 msgid "Installed the Microsoft Visual C++ runtime, but couldn't restart automatically. Please restart Xenia."
 msgstr "Đã cài đặt runtime Microsoft Visual C++, nhưng không thể tự động khởi động lại. Vui lòng khởi động lại Xenia."
 
-#: src/xenia/ui/redist_installer_wx.cc:503
-msgid "Installed the Direct3D 12 debug layer, but couldn't restart automatically. Please restart Xenia."
-msgstr "Đã cài đặt lớp gỡ lỗi Direct3D 12, nhưng không thể tự động khởi động lại. Vui lòng khởi động lại Xenia."
-
 #: src/xenia/ui/redist_installer_wx.cc:746
 msgid "vulkan-1.dll not found, required for the Vulkan graphics backend. Download now (~20 MB)?"
 msgstr "Không tìm thấy vulkan-1.dll, cần cho backend đồ họa Vulkan. Tải xuống ngay (~20 MB)?"
-
 
 #: src/xenia/ui/game_info_panel_wx.cc:681
 msgid "%s belongs to title %08X."
@@ -1976,3 +1950,128 @@ msgstr "Xbox Live: Chưa kết nối"
 #: src/xenia/app/emulator_window.cc:3031
 msgid "Xbox Live: Not enabled"
 msgstr "Xbox Live: Chưa bật"
+
+#: src/xenia/app/emulator_window.cc:3776
+msgid "%s (not connected)"
+msgstr "%s (chưa kết nối)"
+
+#: src/xenia/app/emulator_window.cc:1468
+#: src/xenia/app/emulator_window.cc:1470
+msgid "Microphone"
+msgstr "Micrô"
+
+#: src/xenia/app/emulator_window.cc:3738
+msgid "Microphone: %s"
+msgstr "Micrô: %s"
+
+#: src/xenia/app/emulator_window.cc:3739
+msgid "Microphone: %s (not connected)"
+msgstr "Micrô: %s (chưa kết nối)"
+
+#: src/xenia/app/emulator_window.cc:3732
+msgid "Microphone: None"
+msgstr "Micrô: Không có"
+
+#: src/xenia/ui/app_update_wx.cc:392
+msgid "&Download"
+msgstr "&Tải xuống"
+
+#: src/xenia/app/emulator_window.cc:1368
+msgid "Check for Updates..."
+msgstr "Kiểm tra bản cập nhật…"
+
+#: src/xenia/app/emulator_window.cc:3000
+msgid "Couldn't check for updates. Check your internet connection and try again."
+msgstr "Không thể kiểm tra bản cập nhật. Kiểm tra kết nối internet và thử lại."
+
+#: src/xenia/ui/app_update_wx.cc:307
+msgid "Downloading Xenia-edge %s..."
+msgstr "Đang tải xuống Xenia-edge %s…"
+
+#: src/xenia/ui/app_update_wx.cc:329
+#: src/xenia/ui/app_update_wx.cc:362
+msgid "The update couldn't be installed."
+msgstr "Không thể cài đặt bản cập nhật."
+
+#: src/xenia/app/emulator_window.cc:3048
+msgid "The update is installed. Start Xenia-edge again to use it."
+msgstr "Đã cài đặt bản cập nhật. Khởi động lại Xenia-edge để sử dụng."
+
+#: src/xenia/ui/app_update_wx.cc:380
+msgid "Xenia-edge %s is available. You have %s."
+msgstr "Đã có Xenia-edge %s. Phiên bản của bạn là %s."
+
+#: src/xenia/app/emulator_window.cc:3008
+msgid "Xenia-edge %s is the newest version."
+msgstr "Xenia-edge %s là phiên bản mới nhất."
+
+#: src/xenia/app/emulator_window.cc:3047
+#: src/xenia/ui/app_update_wx.cc:297
+#: src/xenia/ui/app_update_wx.cc:306
+#: src/xenia/ui/app_update_wx.cc:373
+msgid "Xenia-edge Update"
+msgstr "Cập nhật Xenia-edge"
+
+#: src/xenia/app/emulator_window.cc:2590
+msgid "Don't show this again"
+msgstr "Không hiển thị lại thông báo này"
+
+#: src/xenia/app/emulator_window.cc:2589
+msgid "Network Usage"
+msgstr "Sử dụng mạng"
+
+#: src/xenia/app/emulator_window.cc:2611
+msgid ""
+"In order to support online multiplayer features, Xenia Edge connects to several public servers on the internet. These are called Nostr relays and are used to facilitate matchmaking to find other players online in each game. The app also uses these to identify games with players who are currently online.\n"
+"\n"
+"Like any server you connect to, the relays can see your IP address. As can the players with whom you establish an online session, as Live connections are P2P. Simply checking how many players are online does not connect to other players.\n"
+"\n"
+"Scores from games with Live leaderboards are posted to the relays along with your gamertag, where anyone can see them.\n"
+"\n"
+"To play only on your local network and not connect to the public servers, turn on network_live_local_only. To turn off networking entirely set network_transport = \"off\"."
+msgstr ""
+"Để hỗ trợ các tính năng nhiều người chơi trực tuyến, Xenia Edge kết nối với một số máy chủ công cộng trên Internet. Các máy chủ này được gọi là relay Nostr và được dùng để hỗ trợ ghép trận, giúp tìm những người chơi khác đang trực tuyến trong mỗi trò chơi. Ứng dụng cũng dùng chúng để xác định những trò chơi hiện có người chơi trực tuyến.\n"
+"\n"
+"Giống như mọi máy chủ mà bạn kết nối, các relay có thể thấy địa chỉ IP của bạn. Những người chơi mà bạn thiết lập phiên trực tuyến cùng cũng có thể thấy, vì các kết nối Live là P2P. Việc chỉ kiểm tra số người chơi đang trực tuyến không kết nối bạn với người chơi khác.\n"
+"\n"
+"Điểm số từ các trò chơi có bảng xếp hạng Live được đăng cùng với gamertag của bạn lên các relay, nơi bất kỳ ai cũng có thể xem.\n"
+"\n"
+"Để chỉ chơi trên mạng cục bộ và không kết nối với các máy chủ công cộng, hãy bật network_live_local_only. Để tắt hoàn toàn kết nối mạng, hãy đặt network_transport = \"off\"."
+
+#: src/xenia/ui/title_update_dialog_wx.cc:179
+msgid ""
+"Xenia Edge does not include any title updates or links to them. It can check whether XboxUnity (xboxunity.net), a community website, has one for this game. If one is found, you can choose to download it, and it comes directly from XboxUnity.\n"
+"\n"
+"This functionality is offered as a convenience, it is recommended that you always use title updates you obtained from your own console. If you already have the title update, you can install it from a file."
+msgstr ""
+"Xenia Edge không bao gồm bất kỳ bản cập nhật tựa game nào hay liên kết đến chúng. Ứng dụng có thể kiểm tra xem XboxUnity (xboxunity.net), một trang web cộng đồng, có bản cập nhật cho trò chơi này hay không. Nếu tìm thấy, bạn có thể chọn tải xuống, và tệp được tải trực tiếp từ XboxUnity.\n"
+"\n"
+"Chức năng này được cung cấp để thuận tiện cho bạn, bạn nên luôn sử dụng các bản cập nhật tựa game lấy từ máy console của chính mình. Nếu đã có bản cập nhật tựa game, bạn có thể cài đặt từ tệp."
+
+#: src/xenia/app/emulator_window.cc:4040
+msgid "Headset"
+msgstr "Tai nghe"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s"
+msgstr "Đầu ra: %s"
+
+#: src/xenia/app/emulator_window.cc:542
+msgid "Output: %s (not connected)"
+msgstr "Đầu ra: %s (chưa kết nối)"
+
+#: src/xenia/app/emulator_window.cc:539
+msgid "Output: None"
+msgstr "Đầu ra: Không có"
+
+#: src/xenia/app/emulator_window.cc:1383
+msgid "Voic&e"
+msgstr "G&iọng nói"
+
+#: src/xenia/app/emulator_window.cc:4054
+msgid "Volume: %u%%"
+msgstr "Âm lượng: %u%%"
+
+#: src/xenia/app/emulator_window.cc:2734
+msgid "Stop the running title and return to the dashboard"
+msgstr "Dừng tựa game đang chạy và quay lại Bảng điều khiển Xbox"

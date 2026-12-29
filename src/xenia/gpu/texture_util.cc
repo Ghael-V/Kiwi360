@@ -91,10 +91,9 @@ void GetSubresourcesFromFetchConstant(
     mip_min_level = 0;
     mip_max_level = 0;
   } else {
-    mip_min_level = std::min(uint32_t(fetch.mip_min_level), size_mip_max_level);
-    mip_max_level =
-        std::max(std::min(uint32_t(fetch.mip_max_level), size_mip_max_level),
-                 mip_min_level);
+    // A MipMinLevel above MipMaxLevel reads MipMaxLevel.
+    mip_max_level = std::min(uint32_t(fetch.mip_max_level), size_mip_max_level);
+    mip_min_level = std::min(uint32_t(fetch.mip_min_level), mip_max_level);
   }
   if (mip_max_level != 0) {
     if (mip_min_level != 0 && base_page == mip_page) {
@@ -655,6 +654,42 @@ void GetClampModesForDimension(const xenos::xe_gpu_texture_fetch_t& fetch,
       // Not applicable to cube textures.
       break;
   }
+}
+
+bool IsFloat16ByteFiltered(const xenos::xe_gpu_texture_fetch_t& fetch) {
+  if (fetch.format != xenos::TextureFormat::k_16_FLOAT &&
+      fetch.format != xenos::TextureFormat::k_16_16_FLOAT &&
+      fetch.format != xenos::TextureFormat::k_16_16_16_16_FLOAT) {
+    return false;
+  }
+  if (fetch.dimension != xenos::DataDimension::k2DOrStacked ||
+      (fetch.stacked && fetch.size_2d.stack_depth)) {
+    return false;
+  }
+  if (xenos::ClampModeUsesBorder(fetch.clamp_x) ||
+      xenos::ClampModeUsesBorder(fetch.clamp_y)) {
+    return false;
+  }
+  uint32_t mip_max_level;
+  GetSubresourcesFromFetchConstant(fetch, nullptr, nullptr, nullptr, nullptr,
+                                   nullptr, nullptr, &mip_max_level);
+  return !mip_max_level;
+}
+
+bool IsPossiblyTiledNoise(const xenos::xe_gpu_texture_fetch_t& fetch) {
+  constexpr uint32_t kMaxSize = 32;
+  if (fetch.dimension != xenos::DataDimension::k2DOrStacked ||
+      (fetch.stacked && fetch.size_2d.stack_depth)) {
+    return false;
+  }
+  // The sizes are stored minus 1.
+  if (!fetch.size_2d.width || fetch.size_2d.width >= kMaxSize ||
+      !fetch.size_2d.height || fetch.size_2d.height >= kMaxSize) {
+    return false;
+  }
+  return fetch.clamp_x == xenos::ClampMode::kRepeat &&
+         fetch.clamp_y == xenos::ClampMode::kRepeat &&
+         FormatInfo::Get(fetch.format)->type != FormatType::kCompressed;
 }
 
 }  // namespace texture_util

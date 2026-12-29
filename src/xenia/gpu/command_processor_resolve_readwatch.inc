@@ -7,12 +7,11 @@
  ******************************************************************************
  */
 
-// Delivers resolve output into guest RAM when the CPU accesses it, shared by
-// the D3D12 and Vulkan command processors. A resolve leaves its output in the
-// shared memory buffer, where the GPU reads it, and arms a read watch over its
-// destination. The first CPU access of a watched page copies the output of the
-// resolve that last wrote it into guest RAM, from the faulting thread, before
-// the access proceeds.
+// Delivers resolve output into guest RAM when the CPU accesses it. A resolve
+// leaves its output in the shared memory buffer, where the GPU reads it, and
+// arms a read watch over its destination. The first CPU access of a watched
+// page copies the output of the resolve that last wrote it into guest RAM, from
+// the faulting thread, before the access proceeds.
 //
 // Like command_processor_memexport.inc, this is #included into each backend's
 // class body so each gets its own inlinable copy with no inheritance or virtual
@@ -38,6 +37,21 @@
 //     zero-copy the resolve wrote guest RAM itself, so it only waits. Called
 //     under resolve_fault_copy_mutex_, so it may neither take the global lock
 //     nor need the GPU thread.
+//   void StageResolveOutput(uint64_t resolve_key, uint32_t address,
+//                           uint32_t length)
+//     On the GPU thread, records a copy of the output of the resolve just
+//     recorded into a CPU-readable buffer, in the same submission.
+//   void DropStagedResolve(uint64_t resolve_key)
+//     Forgets the staged output of this destination. Under resolve_read_mutex_.
+//   StagedResolve* AcquireStagedResolve(uint64_t resolve_key,
+//                                       uint64_t submission)
+//     The staged output of this destination from this submission, kept from
+//     reuse until its reading is reset, or null. Under resolve_read_mutex_.
+//   bool CopyStagedResolveToGuestRam(
+//       const StagedResolve& staged,
+//       const std::vector<std::pair<uint32_t, uint32_t>>& ranges)
+//     Like FaultCopyResolveToGuestRam, but waits only for the submission the
+//     output was staged in.
 //   bool EnsureMemexportRangeInDeviceBuffer(uint32_t base, uint32_t size)
 //     Copies memexport output in the host buffer into the shared memory buffer.
 // And include command_processor_readback_staging.inc.
@@ -310,9 +324,16 @@ void ProvideResolveOutput(uint32_t address, uint32_t length, bool write) {
     // The GPU thread doesn't wait for the copy to use the tables. An owner it
     // resolves again meanwhile holds output that was not copied.
     uint64_t owner_submission = owner.submission;
+    StagedResolve* staged = AcquireStagedResolve(owner_key, owner_submission);
     lock.unlock();
-    bool copied = FaultCopyResolveToGuestRam(resolve_fault_copy_ranges_);
+    bool copied =
+        staged
+            ? CopyStagedResolveToGuestRam(*staged, resolve_fault_copy_ranges_)
+            : FaultCopyResolveToGuestRam(resolve_fault_copy_ranges_);
     lock.lock();
+    if (staged) {
+      staged->reading = false;
+    }
     submitted = GetResolveSubmittedThrough();
     owner_it = resolve_owners_.find(owner_key);
     if (owner_it == resolve_owners_.end() ||
@@ -384,6 +405,7 @@ void NoteResolveForReadback(uint32_t address, uint32_t length, bool is_scaled) {
     owner.rearm_pending = false;
     owner.clip_first_page = false;
     owner.clip_last_page = false;
+    DropStagedResolve(resolve_key);
   }
   // The watch is one-shot, so it is re-armed on every resolve. Only once the
   // owner is published: a fault still on the previous arm would otherwise see
@@ -393,6 +415,11 @@ void NoteResolveForReadback(uint32_t address, uint32_t length, bool is_scaled) {
     return;
   }
   resolve_unsubmitted_owner_ = true;
+  // A fault copy waits for everything submitted before it, so output likely to
+  // be read again is staged for a read to wait only for this submission.
+  if (read_before) {
+    StageResolveOutput(resolve_key, address, length);
+  }
   // A destination the CPU has read recently will likely be read again, and
   // possibly before the next guest sync point submits it, so it is submitted as
   // soon as IssueCopy is done, outside its debug marker scope.

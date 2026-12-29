@@ -28,6 +28,8 @@
 #include "xenia/kernel/util/kernel_fwd.h"
 #include "xenia/kernel/util/native_list.h"
 #include "xenia/kernel/util/object_table.h"
+#include "xenia/kernel/util/pending_requests.h"
+#include "xenia/kernel/util/thread_id_table.h"
 #include "xenia/kernel/xam/xdbf/spa_info.h"
 #include "xenia/kernel/xconfig.h"
 #include "xenia/kernel/xevent.h"
@@ -40,6 +42,8 @@ class Processor;
 }  // namespace cpu
 namespace kernel {
 class SystemManagementController;
+class UsbMicrophone;
+class VoiceHeadset;
 namespace xam {
 class AchievementManager;
 class AppManager;
@@ -210,6 +214,10 @@ class KernelState {
 
   NUIController* nui() const { return nui_.get(); }
 
+  UsbMicrophone* usb_microphone() const { return usb_microphone_.get(); }
+
+  VoiceHeadset* voice_headset() const { return voice_headset_.get(); }
+
   xam::AchievementManager* achievement_manager() const;
   xam::AppManager* app_manager() const;
   xam::ContentManager* content_manager() const;
@@ -298,7 +306,9 @@ class KernelState {
   // threads to avoid corrupting the CV it's blocked on.
   void ShutdownDispatchThread();
 
-  void RegisterThread(XThread* thread);
+  // Returns a title thread ID for a guest thread of the title process, else a
+  // system one.
+  uint32_t RegisterThread(XThread* thread, uint32_t process);
   void UnregisterThread(XThread* thread);
   // Holds the title loader lock for the current guest thread, as the console's
   // loader does around a load, an unload and the DllMain calls. A thread that
@@ -333,6 +343,15 @@ class KernelState {
 
   // Leaves a request pending with its event reset until it completes.
   void PendOverlapped(uint32_t overlapped_ptr);
+  // Leaves a request pending until what this returns is run, on any thread,
+  // which completes it with what it's given. That doesn't run when the title
+  // canceled the request, whose memory it may use for something else by then.
+  std::function<
+      void(std::function<X_RESULT(uint32_t&, uint32_t&)> completion_callback)>
+  PendCancelableOverlapped(uint32_t overlapped_ptr);
+  // Completes a request of PendCancelableOverlapped as canceled, unless it's
+  // completing already.
+  void CancelOverlapped(uint32_t overlapped_ptr);
   void CompleteOverlappedImmediate(uint32_t overlapped_ptr, X_RESULT result);
   void CompleteOverlappedImmediateEx(uint32_t overlapped_ptr, X_RESULT result,
                                      uint32_t extended_error, uint32_t length);
@@ -396,6 +415,9 @@ class KernelState {
   // Returns false, leaving its arguments, if the DPC is already queued.
   bool QueueProcessorDpc(uint8_t cpu, uint32_t dpc_ptr, uint32_t arg1,
                          uint32_t arg2);
+  // Queues a host function to run there the same way.
+  void QueueProcessorHostDpc(
+      uint8_t cpu, std::function<void(cpu::ppc::PPCContext*)> routine);
   // Whether a KDPC waits in guest processor |cpu|'s DPC queue.
   bool IsProcessorDpcQueued(uint8_t cpu, uint32_t dpc_ptr);
   // Dequeues a KDPC QueueProcessorDpc queued if it hasn't run yet.
@@ -446,6 +468,8 @@ class KernelState {
   std::unique_ptr<SystemManagementController> smc_;
   std::unique_ptr<XConfig> xconfig_;
   std::unique_ptr<NUIController> nui_;
+  std::unique_ptr<UsbMicrophone> usb_microphone_;
+  std::unique_ptr<VoiceHeadset> voice_headset_;
 
   KernelVersion kernel_version_;
 
@@ -454,6 +478,8 @@ class KernelState {
   // Must be guarded by the global critical region.
   util::ObjectTable object_table_;
   std::unordered_map<uint32_t, XThread*> threads_by_id_;
+  util::ThreadIdTable title_thread_ids_{0xF9};
+  util::ThreadIdTable system_thread_ids_{0xFB};
   std::vector<object_ref<XNotifyListener>> notify_listeners_;
   bool has_notified_startup_ = false;
   bool has_notified_live_startup_ = false;
@@ -486,11 +512,14 @@ class KernelState {
   std::list<std::function<void()>> dispatch_queue_;
   // KDPCs queued on the dispatch thread that haven't started.
   std::vector<uint32_t> dispatch_dpcs_;
+  util::PendingRequests cancelable_overlapped_;
 
   struct QueuedDpc {
     uint32_t dpc_ptr;
     uint32_t arg1;
     uint32_t arg2;
+    // Runs in place of a KDPC, with the rest zero.
+    std::function<void(cpu::ppc::PPCContext*)> host_routine;
   };
   // DPCs queued to each guest processor and the thread that runs them there.
   struct ProcessorDpcs {

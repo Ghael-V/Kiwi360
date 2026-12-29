@@ -46,6 +46,7 @@
 #include "xenia/kernel/smc.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
+#include "xenia/kernel/voice_devices.h"
 #include "xenia/kernel/xam/achievement_manager.h"
 #include "xenia/kernel/xam/content_manager.h"
 #include "xenia/kernel/xam/indie_game.h"
@@ -59,6 +60,8 @@
 #include "xenia/kernel/xam/xdbf/spa_info.h"
 #include "xenia/kernel/xbdm/xbdm_module.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_module.h"
+#include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
+#include "xenia/kernel/xboxkrnl/xboxkrnl_threading.h"
 #include "xenia/kernel/xconfig.h"
 #include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xthread.h"
@@ -133,6 +136,11 @@ DEFINE_CVar(launch_package, "",
             "Used internally for title-to-title launches.",
             "General", true, std::string);
 
+DEFINE_CVar(launch_back_uri, "",
+            "URI that a title restart request goes back to when it exits. "
+            "Used internally for title-to-title launches.",
+            "General", true, std::string);
+
 DEFINE_bool(dump_xex, false, "Dump the main XEX to current directory on launch",
             "General");
 
@@ -156,9 +164,10 @@ DEFINE_bool(allow_game_relative_writes, false,
 // Emulator rather than in xenia_main.cc - the trace dumps, trace viewers and
 // demos all host an Emulator without linking the app.
 #if XE_PLATFORM_WIN32
-#define APU_OPTIONS "[xaudio2, sdl, nop]"
-#define GPU_OPTIONS "[d3d12, vulkan, null]"
-DEFINE_string(apu, "xaudio2", "Audio system. Use: " APU_OPTIONS, "APU");
+#define APU_OPTIONS "[sdl, nop]"
+#define GPU_OPTIONS "[vulkan, null]"
+DEFINE_string(apu, "sdl", "Audio system. Use: " APU_OPTIONS, "APU");
+UPDATE_from_string(apu, 2026, 12, 24, 17, "xaudio2");
 DEFINE_string(gpu, "vulkan", "Graphics system. Use: " GPU_OPTIONS, "GPU");
 UPDATE_from_string(gpu, 2026, 11, 30, 1, "d3d12");
 #elif XE_PLATFORM_ANDROID
@@ -229,6 +238,7 @@ Emulator::Emulator(const std::filesystem::path& command_line,
       audio_media_player_(),
       graphics_system_(),
       input_system_(),
+      voice_devices_(std::make_unique<kernel::VoiceDevices>(this)),
       export_resolver_(),
       file_system_(),
       kernel_state_(),
@@ -296,6 +306,7 @@ void Emulator::Shutdown() {
   // Keep input_system_ alive across relaunch — it's bound to the persistent
   // window and SDL requires init/quit on the same thread.
   if (!relaunching_) {
+    voice_devices_.reset();
     input_system_.reset();
   }
   graphics_system_.reset();
@@ -1172,7 +1183,11 @@ X_STATUS Emulator::LaunchIndieGame(const std::filesystem::path& path) {
     return X_STATUS_UNSUCCESSFUL;
   }
   auto& loader_data = xam->loader_data();
-  loader_data.launch_data = std::move(launch_data);
+  // Launch data the title set for its relaunch, such as the error a game
+  // exited with, is kept.
+  if (loader_data.launch_data.empty()) {
+    loader_data.launch_data = std::move(launch_data);
+  }
   loader_data.launch_data_present = true;
   if (library_name) {
     indie_package_ = std::move(game);
@@ -1197,6 +1212,10 @@ X_STATUS Emulator::LaunchDiscArchive(const std::filesystem::path& path) {
 
 X_STATUS Emulator::LaunchStfsContainer(const std::filesystem::path& path) {
   std::string module_path = FindLaunchModule();
+  // Read ahead of the launch, which starts the title.
+  vfs::Entry* module_entry = file_system_->ResolvePath(module_path);
+  const auto xex =
+      module_entry ? vfs::ExtractXexMetadata(module_entry) : std::nullopt;
   X_STATUS result = CompleteLaunch(path, module_path);
 
   if (result == X_STATUS_NOT_FOUND && !cvars::launch_module.empty()) {
@@ -1206,9 +1225,11 @@ X_STATUS Emulator::LaunchStfsContainer(const std::filesystem::path& path) {
   auto* container = dynamic_cast<vfs::XContentContainerDevice*>(
       file_system_->GetDevice("\\Device\\Package_0"));
   const uint32_t content_type = container ? container->content_type() : 0;
-  // A disc rip installed to the HDD still runs as a disc title.
+  // A disc rip installed to the HDD still runs as a disc title, and so does one
+  // converted to Games on Demand.
   const bool is_disc_content =
-      content_type == static_cast<uint32_t>(XContentType::kInstalledGame);
+      content_type == static_cast<uint32_t>(XContentType::kInstalledGame) ||
+      (xex && xex->RunsFromDiscOnly());
   SetDeploymentType(is_disc_content ? XDeploymentType::kOpticalDisc
                                     : XDeploymentType::kDownload);
   XELOGI("LaunchStfsContainer: content type {:08X}, running as {}",
@@ -1617,8 +1638,7 @@ X_STATUS Emulator::InstallContentPackage(
 void Emulator::RelaunchTitle(const std::string& host_path,
                              const std::string& launch_module,
                              uint32_t launch_flags,
-                             std::vector<uint8_t> launch_data,
-                             bool keep_xbox_game,
+                             std::vector<uint8_t> launch_data, bool from_title,
                              const std::string& package_path) {
   // Each UI launch and guest launch request relaunches on its own thread, so a
   // burst of them queues here. One a newer request replaced while it waited is
@@ -1687,8 +1707,9 @@ void Emulator::RelaunchTitle(const std::string& host_path,
 
   Shutdown();
   // After Shutdown() closes the title, which reads the game while it's open.
-  if (!keep_xbox_game) {
+  if (!from_title) {
     EjectXboxGame();
+    set_back_uri({});
   }
   SetupAgain();
   if (const X_STATUS result = SetupSubsystems(); XFAILED(result)) {
@@ -1786,8 +1807,9 @@ void Emulator::ResetTitle() {
   }
 
   Shutdown();
-  // Nothing is left in the drive for the next launch.
+  // Nothing is left for the next launch.
   EjectXboxGame();
+  set_back_uri({});
   SetupAgain();
 
   relaunching_ = false;
@@ -2116,46 +2138,89 @@ static void KiwiAppendGuestCode(Memory* memory, std::string& out,
   }
 }
 
-void Emulator::HaltCrashedGuestThread(uint32_t pc, std::string_view fault) {
-  auto* thread = kernel::XThread::GetCurrentThread();
-  std::string kiwi_dump =
-      FormatGuestCrashDump(thread, fmt::format("0x{:08X}", pc), fault);
-  KiwiAppendGuestCode(memory(), kiwi_dump, "PC", pc, 0xC0, 0x20);
-  KiwiAppendGuestCode(memory(), kiwi_dump, "LR",
-                      uint32_t(thread->thread_state()->context()->lr), 0x80,
-                      0x8);
-  // Back chain: each frame's first word is the caller's r1, and the
-  // __savegprlr prologues store LR 8 bytes below the caller's r1.
-  {
-    auto readable = [&](uint32_t a) {
-      BaseHeap* heap = memory()->LookupHeap(a);
-      uint32_t protect = 0;
-      return heap && heap->QueryProtect(a, &protect) &&
-             (protect & kMemoryProtectRead);
-    };
-    uint32_t frame = uint32_t(thread->thread_state()->context()->r[1]);
-    kiwi_dump.append("Stack:\n");
-    for (int depth = 0; depth < 12 && readable(frame); ++depth) {
-      uint32_t caller_frame =
-          xe::load_and_swap<uint32_t>(memory()->TranslateVirtual(frame));
-      if (!caller_frame || caller_frame <= frame ||
-          !readable(caller_frame - 8)) {
-        break;
-      }
-      uint32_t saved_lr = xe::load_and_swap<uint32_t>(
-          memory()->TranslateVirtual(caller_frame - 8));
-      kiwi_dump.append(fmt::format("  frame {:08X} lr {:08X}\n", caller_frame,
-                                   saved_lr));
-      if (depth < 3 && readable(saved_lr)) {
-        KiwiAppendGuestCode(memory(), kiwi_dump,
-                            fmt::format("  caller {}", depth).c_str(),
-                            saved_lr, 0x60, 0x4);
-      }
-      frame = caller_frame;
+#if XE_ARCH_AMD64
+// rip, eflags and the integer registers.
+constexpr int kHostFaultRegisterCount = int(X64Register::kXmm0);
+#elif XE_ARCH_ARM64
+// x0 to x30, sp, pc and pstate.
+constexpr int kHostFaultRegisterCount = int(Arm64Register::kFpsr);
+#endif
+
+// The host code kept from before the faulting instruction and from it on.
+constexpr size_t kHostFaultCodeBefore = 256;
+constexpr size_t kHostFaultCodeAfter = 32;
+
+// The host side of a fault in guest code.
+struct HostFault {
+  HostThreadContext context;
+  // The guest function the fault is in and where in its host code.
+  uint32_t function_address;
+  size_t offset;
+  size_t length;
+  // The host code around the fault, from code_offset into the function.
+  size_t code_offset;
+  size_t code_length;
+  uint8_t code[kHostFaultCodeBefore + kHostFaultCodeAfter];
+};
+
+static HostFault CaptureHostFault(Exception* ex,
+                                  const cpu::GuestFunction* function) {
+  HostFault fault = {};
+  fault.context = *ex->thread_context();
+  if (function) {
+    const uint8_t* code = function->machine_code();
+    fault.function_address = function->address();
+    fault.length = function->machine_code_length();
+    fault.offset = size_t(ex->pc() - reinterpret_cast<uint64_t>(code));
+    if (fault.offset < fault.length) {
+      fault.code_offset = fault.offset >= kHostFaultCodeBefore
+                              ? fault.offset - kHostFaultCodeBefore
+                              : 0;
+      fault.code_length =
+          std::min(fault.length, fault.offset + kHostFaultCodeAfter) -
+          fault.code_offset;
+      std::memcpy(fault.code, code + fault.code_offset, fault.code_length);
     }
   }
-  XELOGE("{}", kiwi_dump);
-  ReportGuestCrash(kiwi_dump);
+  return fault;
+}
+
+static std::string FormatHostFault(const HostFault& fault,
+                                   kernel::XThread* thread) {
+  // The membase turns a host address in the registers into a guest address.
+  std::string text = fmt::format(
+      "Host state at the fault: guest function {:08X}, host code +{:X} of "
+      "{:X}, PPC context {:016X}, membase {:016X}",
+      fault.function_address, fault.offset, fault.length,
+      reinterpret_cast<uint64_t>(thread->thread_state()->context()),
+      reinterpret_cast<uint64_t>(thread->memory()->virtual_membase()));
+  for (int i = 0; i < kHostFaultRegisterCount; ++i) {
+    const auto reg = static_cast<HostRegister>(i);
+    text.append(fmt::format("{}{}={}", i % 4 ? " " : "\n  ",
+                            HostThreadContext::GetRegisterName(reg),
+                            fault.context.GetStringFromValue(reg, true)));
+  }
+  for (size_t i = 0; i < fault.code_length; ++i) {
+    if (!(i % 32)) {
+      text.append(fmt::format("\n  +{:04X}:", fault.code_offset + i));
+    }
+    text.append(fmt::format(" {:02X}", fault.code[i]));
+  }
+  text.append("\n");
+  return text;
+}
+
+void Emulator::HaltCrashedGuestThread(uint32_t pc, std::string_view fault,
+                                      std::string_view host_state) {
+  auto* thread = kernel::XThread::GetCurrentThread();
+  std::string dump =
+      FormatGuestCrashDump(thread, fmt::format("0x{:08X}", pc), fault);
+  // Kiwi360: the guest code around the PC and the LR, disassembled.
+  KiwiAppendGuestCode(memory(), dump, "PC", pc, 0xC0, 0x20);
+  KiwiAppendGuestCode(memory(), dump, "LR",
+                      uint32_t(thread->thread_state()->context()->lr), 0x80,
+                      0x8);
+  ReportGuestCrash(thread, pc, dump, host_state);
   if (thread->fiber()) {
     HaltCrashedFiberThunk();
   }
@@ -2172,6 +2237,7 @@ struct PendingDataFault {
   bool is_store;
   uint32_t address;
   uint64_t host_address;
+  HostFault host;
 };
 static thread_local PendingDataFault pending_data_fault;
 
@@ -2201,7 +2267,8 @@ static thread_local PendingDataFault pending_data_fault;
   fault.emulator->HaltCrashedGuestThread(
       fault.pc,
       fmt::format("Access Violation: {} at 0x{:016X}",
-                  fault.is_store ? "write" : "read", fault.host_address));
+                  fault.is_store ? "write" : "read", fault.host_address),
+      FormatHostFault(fault.host, thread));
 }
 
 bool Emulator::ExceptionCallback(Exception* ex) {
@@ -2233,7 +2300,7 @@ bool Emulator::ExceptionCallback(Exception* ex) {
     // other fibers alive.
     if (auto* fiber_self = kernel::XThread::GetCurrentFiberThread()) {
       // ASLR moves the absolute PC each run, so log a stable module offset that
-      // resolves against the pdb with "ln xenia_edge+<offset>".
+      // resolves against the pdb with "ln xenia+<offset>".
       uint64_t module_base = 0;
 #if XE_PLATFORM_WIN32 == 1
       module_base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
@@ -2318,16 +2385,21 @@ bool Emulator::ExceptionCallback(Exception* ex) {
                           Exception::AccessViolationOperation::kWrite;
     XELOGW("Guest {} at {:08X} faulted at {:08X}, delivering it to the guest",
            is_store ? "store" : "load", pc, uint32_t(fault_offset));
-    pending_data_fault = {this, pc, is_store, uint32_t(fault_offset),
-                          ex->fault_address()};
+    pending_data_fault = {this,
+                          pc,
+                          is_store,
+                          uint32_t(fault_offset),
+                          ex->fault_address(),
+                          CaptureHostFault(ex, guest_function)};
     DivertToThunk(ex, &GuestDataFaultThunk);
     return true;
   }
 
+  uint32_t guest_pc = 0;
   std::string pc;
   if (guest_function) {
-    pc = fmt::format("0x{:08X}",
-                     guest_function->MapMachineCodeToGuestAddress(ex->pc()));
+    guest_pc = guest_function->MapMachineCodeToGuestAddress(ex->pc());
+    pc = fmt::format("0x{:08X}", guest_pc);
   } else {
     pc = fmt::format("unavailable (unmapped host JIT address 0x{:016X})",
                      ex->pc());
@@ -2347,7 +2419,9 @@ bool Emulator::ExceptionCallback(Exception* ex) {
   } else if (ex->code() == Exception::Code::kIllegalInstruction) {
     fault = "Illegal Instruction";
   }
-  ReportGuestCrash(FormatGuestCrashDump(current_thread, pc, fault));
+  ReportGuestCrash(
+      current_thread, guest_pc, FormatGuestCrashDump(current_thread, pc, fault),
+      FormatHostFault(CaptureHostFault(ex, guest_function), current_thread));
 
   // Halt the crashed thread without unwinding the rest of the emulator. A
   // host-routine thread suspends itself. A fiber diverts the resume PC to a
@@ -2364,8 +2438,16 @@ bool Emulator::ExceptionCallback(Exception* ex) {
   return false;
 }
 
-void Emulator::ReportGuestCrash(const std::string& crash_msg) {
-  XELOGE("{}", crash_msg);
+void Emulator::ReportGuestCrash(kernel::XThread* thread, uint32_t pc,
+                                const std::string& crash_msg,
+                                std::string_view host_state) {
+  std::string log_text = crash_msg;
+  log_text.append(host_state);
+  log_text.append(kernel::xboxkrnl::FormatGuestCrashMemory(
+      thread->thread_state()->context(), pc));
+  // A long backtrace would overflow the format buffer XELOGE uses.
+  xe::logging::AppendLogLine(xe::LogLevel::Error, xe::logging::kPrefixCharError,
+                             log_text);
   if (xe::IsUnattended()) {
     ExitUnattended(EXIT_FAILURE, "title crashed");
   }
@@ -2584,36 +2666,35 @@ bool Emulator::PlayBootAnimation() {
   auto xboxkrnl =
       kernel_state_->GetKernelModule<kernel::xboxkrnl::XboxkrnlModule>(
           "xboxkrnl.exe");
-  auto animation_thread =
-      xboxkrnl->StartBootAnimation(animation, /*main_thread=*/false);
-  if (!animation_thread) {
-    kernel_state_->UnloadUserModule(animation);
-    return false;
-  }
 
   uint32_t logo = 0;
   title->GetOptHeader(XEX_HEADER_XBOX360_LOGO, &logo);
-  const uint32_t first_frame = xe::logging::GetFrameNumber();
   // Does what xam's title startup routine does before the entry point.
+  // Not on CPU 3, where the higher-priority animation thread would starve it.
   auto loader = kernel::object_ref<kernel::XHostThread>(new kernel::XHostThread(
-      kernel_state_.get(), 128 * 1024, 0,
-      [this, xboxkrnl, animation, animation_thread, logo, first_frame,
-       main_thread = main_thread_]() {
-        // Its startup clears an end request made before its first frame.
-        uint64_t timeout = static_cast<uint64_t>(-100000ll);
-        while (xe::logging::GetFrameNumber() == first_frame &&
-               animation_thread->Wait(3, 1, 0, &timeout) == X_STATUS_TIMEOUT) {
-        }
-        if (logo) {
-          auto header =
-              memory_->TranslateVirtual<const xex2_opt_ms_logo*>(logo);
-          constexpr uint32_t kLogoOffset = offsetof(xex2_opt_ms_logo, logo);
-          if (header->section_size > kLogoOffset) {
-            xboxkrnl->SetBootAnimationLogo(logo + kLogoOffset,
-                                           header->logo_size);
+      kernel_state_.get(), 128 * 1024, kernel::xboxkrnl::AffinityCpu0,
+      [this, xboxkrnl, animation, logo, main_thread = main_thread_]() {
+        if (auto animation_thread = xboxkrnl->StartBootAnimation(
+                animation, /*main_thread=*/false)) {
+          const uint32_t first_frame = xe::logging::GetFrameNumber();
+          animation_thread->Resume();
+          // Its startup clears an end request made before its first frame.
+          uint64_t timeout = static_cast<uint64_t>(-100000ll);
+          while (xe::logging::GetFrameNumber() == first_frame &&
+                 animation_thread->Wait(3, 1, 0, &timeout) ==
+                     X_STATUS_TIMEOUT) {
           }
+          if (logo) {
+            auto header =
+                memory_->TranslateVirtual<const xex2_opt_ms_logo*>(logo);
+            constexpr uint32_t kLogoOffset = offsetof(xex2_opt_ms_logo, logo);
+            if (header->section_size > kLogoOffset) {
+              xboxkrnl->SetBootAnimationLogo(logo + kLogoOffset,
+                                             header->logo_size);
+            }
+          }
+          xboxkrnl->EndBootAnimation(0);
         }
-        xboxkrnl->EndBootAnimation(0);
         kernel_state_->UnloadUserModule(animation);
         main_thread->Resume();
         return 0;
@@ -2622,11 +2703,9 @@ bool Emulator::PlayBootAnimation() {
   loader->set_name("Boot Animation Loader");
   if (XFAILED(loader->Create())) {
     XELOGE("Could not create the boot animation loader thread");
-    animation_thread->Terminate(0);
     kernel_state_->UnloadUserModule(animation);
     return false;
   }
-  animation_thread->Resume();
   return true;
 }
 
@@ -2788,9 +2867,6 @@ X_STATUS Emulator::PrepareLaunch(const std::filesystem::path& path,
            xe::strip_pii(xe::path_to_utf8(path)));
     kernel_state_->UnloadUserModule(module, false);
     kernel_state_->content_manager()->CloseContent("UPDATE");
-    // Its image is freed with its last reference, which has to go before the
-    // reload maps the image at the same address.
-    module = nullptr;
     module = kernel_state_->LoadUserModule(module_path);
     if (!module) {
       XELOGE("Failed to load user module {}",

@@ -13,6 +13,7 @@
 #include "xenia/base/logging.h"
 #include "xenia/base/math.h"
 #include "xenia/gpu/draw_util.h"
+#include "xenia/gpu/gpu_flags.h"
 #include "xenia/gpu/register_file.h"
 #include "xenia/gpu/render_target_cache.h"
 #include "xenia/gpu/spirv_shader_translator.h"
@@ -43,7 +44,8 @@ GuestSpirvShaderCache::CreateWorkerTranslator() const {
 
 uint64_t GuestSpirvShaderCache::GetVertexShaderModification(
     const Shader& shader, Shader::HostVertexShaderType host_vertex_shader_type,
-    uint32_t interpolator_mask, bool ps_param_gen_used) const {
+    uint32_t interpolator_mask, bool ps_param_gen_used,
+    uint64_t pixel_shader_modification) const {
   assert_true(shader.type() == xenos::ShaderType::kVertex);
   assert_true(shader.is_ucode_analyzed());
   const auto& regs = register_file_;
@@ -103,36 +105,94 @@ uint64_t GuestSpirvShaderCache::GetVertexShaderModification(
   }
 
   modification.vertex.fetch_2d_as_3d = uint32_t(IsFetch2DFrom3D(shader));
+  modification.vertex.float16_byte_filter =
+      uint32_t(IsFloat16ByteFilterUsed(shader));
+
+  // Written even when an expanding geometry shader writes its own.
+  modification.vertex.flat_interpolator_copies =
+      uint32_t(translator_->UsesFlatInterpolatorCopies(
+          SpirvShaderTranslator::Modification(pixel_shader_modification)));
 
   return modification.value;
 }
 
 bool GuestSpirvShaderCache::IsFetch2DFrom3D(const Shader& shader) const {
-  if (!translator_->features().fetch_2d_as_3d) {
-    return false;
-  }
-  for (const Shader::TextureBinding& binding : shader.texture_bindings()) {
-    const ParsedTextureFetchInstruction& fetch_instr = binding.fetch_instr;
-    if (fetch_instr.dimension != xenos::FetchOpDimension::k2D ||
-        (fetch_instr.opcode != ucode::FetchOpcode::kTextureFetch &&
-         fetch_instr.opcode != ucode::FetchOpcode::kGetTextureComputedLod)) {
+  return translator_->features().fetch_2d_as_3d &&
+         draw_util::IsFetch2DFrom3D(shader, register_file_);
+}
+
+bool GuestSpirvShaderCache::IsFloat16ByteFilterUsed(
+    const Shader& shader) const {
+  return cvars::texture_float16_byte_filter &&
+         translator_->features().image_fetch &&
+         draw_util::IsFloat16ByteFilterUsed(shader, register_file_);
+}
+
+uint32_t GuestSpirvShaderCache::GetAlpha7e3ShaderBlendedTargets(
+    const Shader& shader, uint32_t normalized_color_mask) const {
+  const auto& regs = register_file_;
+  uint32_t targets = 0;
+  for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
+    if (!shader.writes_color_target(i) ||
+        !((normalized_color_mask >> (4 * i + 3)) & 1)) {
       continue;
     }
-    xenos::xe_gpu_texture_fetch_t fetch =
-        register_file_.GetTextureFetch(binding.fetch_constant);
-    if (fetch.dimension == xenos::DataDimension::k3D ||
-        (fetch.dimension == xenos::DataDimension::k2DOrStacked &&
-         fetch.stacked && fetch.size_2d.stack_depth)) {
-      return true;
+    xenos::ColorRenderTargetFormat color_format =
+        regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[i])
+            .color_format;
+    if (color_format != xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT &&
+        color_format !=
+            xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16) {
+      continue;
+    }
+    auto blend_control = regs.Get<reg::RB_BLENDCONTROL>(
+        reg::RB_BLENDCONTROL::rt_register_indices[i]);
+    // Blending off, source * ONE + destination * ZERO for color and alpha.
+    if ((blend_control.value & 0x1FFF1FFF) == 0x00010001) {
+      continue;
+    }
+    // Fixed-function blending keeps the alpha at 2 bits when it gives 0, the
+    // destination or the 2-bit source of k_2_10_10_10_FLOAT.
+    bool source_2_bit =
+        color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT;
+    xenos::BlendOp alpha_op = blend_control.alpha_comb_fcn;
+    bool alpha_min_max =
+        alpha_op == xenos::BlendOp::kMin || alpha_op == xenos::BlendOp::kMax;
+    bool alpha_source =
+        blend_control.alpha_srcblend == xenos::BlendFactor::kOne;
+    bool alpha_dest = blend_control.alpha_destblend == xenos::BlendFactor::kOne;
+    bool alpha_fixed_function = false;
+    if ((alpha_source ||
+         blend_control.alpha_srcblend == xenos::BlendFactor::kZero) &&
+        (alpha_dest ||
+         blend_control.alpha_destblend == xenos::BlendFactor::kZero)) {
+      // Fixed-function MIN and MAX don't apply the factors and the float16
+      // render target doesn't clamp.
+      if (alpha_source) {
+        alpha_fixed_function =
+            source_2_bit &&
+            (alpha_dest ? alpha_min_max
+                        : alpha_op == xenos::BlendOp::kAdd ||
+                              alpha_op == xenos::BlendOp::kSubtract);
+      } else {
+        alpha_fixed_function =
+            alpha_dest ? alpha_op == xenos::BlendOp::kAdd ||
+                             alpha_op == xenos::BlendOp::kRevSubtract
+                       : !alpha_min_max;
+      }
+    }
+    if (!alpha_fixed_function) {
+      targets |= UINT32_C(1) << i;
     }
   }
-  return false;
+  return targets;
 }
 
 uint64_t GuestSpirvShaderCache::GetPixelShaderModification(
     const Shader& shader, uint32_t interpolator_mask, uint32_t param_gen_pos,
     reg::RB_DEPTHCONTROL normalized_depth_control,
-    uint32_t normalized_color_mask, bool apply_polygon_offset_in_shader) const {
+    uint32_t normalized_color_mask, bool apply_polygon_offset_in_shader,
+    PipelineGeometryShader geometry_shader) const {
   assert_true(shader.type() == xenos::ShaderType::kPixel);
   assert_true(shader.is_ucode_analyzed());
   const auto& regs = register_file_;
@@ -160,143 +220,142 @@ uint64_t GuestSpirvShaderCache::GetPixelShaderModification(
     modification.pixel.param_gen_enable = 0;
     modification.pixel.param_gen_interpolator = 0;
     modification.pixel.param_gen_point = 0;
+    // Filtered fetches of resolution-scaled 2D draws need the bounds of their
+    // coordinates.
+    uint32_t bounds_interpolator;
+    if ((geometry_shader == PipelineGeometryShader::kRectangleList ||
+         geometry_shader == PipelineGeometryShader::kQuadList ||
+         geometry_shader == PipelineGeometryShader::kSnappedTriangles) &&
+        (render_target_cache_.GetDrawScaleX() > 1 ||
+         render_target_cache_.GetDrawScaleY() > 1) &&
+        uint32_t(xe::bit_count(interpolator_mask)) <=
+            translator_->features().max_bounds_interpolators &&
+        xe::bit_scan_forward(
+            shader.point_fetch_coordinate_registers() & interpolator_mask,
+            &bounds_interpolator) &&
+        bounds_interpolator < 15) {
+      modification.pixel.param_gen_interpolator = 1 + bounds_interpolator;
+    }
   }
 
-  // Depth/stencil mode, blend pre-multiply and the color target mask are host
-  // render target path state, left at their defaults on the FSI path.
-  if (render_target_cache_.GetPath() ==
-      RenderTargetCache::Path::kHostRenderTargets) {
-    // Whether this draw is native res due to a scale threshold.
-    modification.pixel.resolution_scale_native =
-        uint32_t(render_target_cache_.IsDrawScaleNative());
+  // Whether this draw is native res due to a scale threshold.
+  modification.pixel.resolution_scale_native =
+      uint32_t(render_target_cache_.IsDrawScaleNative());
 
-    using DepthStencilMode =
-        SpirvShaderTranslator::Modification::DepthStencilMode;
-    if ((host_.depth_float24_convert_in_pixel_shader() ||
-         render_target_cache_.IsDrawDepthFloat24Converted()) &&
-        normalized_depth_control.z_enable &&
-        regs.Get<reg::RB_DEPTH_INFO>().depth_format ==
-            xenos::DepthRenderTargetFormat::kD24FS8) {
-      modification.pixel.depth_stencil_mode =
-          apply_polygon_offset_in_shader
-              ? (host_.depth_float24_round()
-                     ? DepthStencilMode::kFloat24RoundingPolygonOffset
-                     : DepthStencilMode::kFloat24TruncatingPolygonOffset)
-              : (host_.depth_float24_round()
-                     ? DepthStencilMode::kFloat24Rounding
-                     : DepthStencilMode::kFloat24Truncating);
-    } else {
-      if (apply_polygon_offset_in_shader) {
-        modification.pixel.depth_stencil_mode =
-            DepthStencilMode::kPolygonOffset;
-      } else {
-        // kEarlyHint triggers a GPU fault on nvidia (Alan Wake gameplay), so
-        // use the safe alternative.
-        modification.pixel.depth_stencil_mode = DepthStencilMode::kNoModifiers;
-      }
-    }
-
-    // MIN/MAX blend ignores fixed-function factors on the host, but the Xbox
-    // 360 applies them. When the destination factor is ONE we pre-multiply the
-    // shader output by the source alpha. Only RT0 is supported for now.
-    if (shader.writes_color_target(0)) {
-      auto blend_control = regs.Get<reg::RB_BLENDCONTROL>(
-          reg::RB_BLENDCONTROL::rt_register_indices[0]);
-      bool color_min_max =
-          blend_control.color_comb_fcn == xenos::BlendOp::kMin ||
-          blend_control.color_comb_fcn == xenos::BlendOp::kMax;
-      bool alpha_min_max =
-          blend_control.alpha_comb_fcn == xenos::BlendOp::kMin ||
-          blend_control.alpha_comb_fcn == xenos::BlendOp::kMax;
-      modification.pixel.rt0_rgb_premult_src_alpha = uint32_t(
-          color_min_max &&
-          blend_control.color_srcblend == xenos::BlendFactor::kSrcAlpha &&
-          blend_control.color_destblend == xenos::BlendFactor::kOne);
-      modification.pixel.rt0_a_premult_src_alpha = uint32_t(
-          alpha_min_max &&
-          blend_control.alpha_srcblend == xenos::BlendFactor::kSrcAlpha &&
-          blend_control.alpha_destblend == xenos::BlendFactor::kOne);
-
-      // The remap to SNORM scales the source the blend factors take, and only
-      // a single target can have a second output for them. It's needed where
-      // a source factor reads a remapped channel, and derived from the remap
-      // of the color.
-      xenos::ColorRenderTargetFormat rt0_format =
-          regs.Get<reg::RB_COLOR_INFO>(
-                  reg::RB_COLOR_INFO::rt_register_indices[0])
-              .color_format;
-      if ((normalized_color_mask & 0xF) && !(normalized_color_mask >> 4) &&
-          host_.CanUndoFixed16RemapForBlending(rt0_format)) {
-        bool color_remapped, alpha_remapped;
-        draw_util::GetFixed16RemappedOutputs(
-            blend_control,
-            rt0_format == xenos::ColorRenderTargetFormat::k_16_16_16_16,
-            (normalized_color_mask >> 3) & 1, color_remapped, alpha_remapped);
-        auto is_source_color = [](xenos::BlendFactor factor) {
-          return factor == xenos::BlendFactor::kSrcColor ||
-                 factor == xenos::BlendFactor::kOneMinusSrcColor;
-        };
-        auto is_source_alpha = [](xenos::BlendFactor factor) {
-          return factor == xenos::BlendFactor::kSrcAlpha ||
-                 factor == xenos::BlendFactor::kOneMinusSrcAlpha;
-        };
-        bool reads_color =
-            !color_min_max && (is_source_color(blend_control.color_srcblend) ||
-                               is_source_color(blend_control.color_destblend));
-        // In the alpha control a color factor is the alpha one.
-        bool reads_alpha = (!color_min_max &&
-                            (is_source_alpha(blend_control.color_srcblend) ||
-                             is_source_alpha(blend_control.color_destblend))) ||
-                           (!alpha_min_max &&
-                            (is_source_color(blend_control.alpha_srcblend) ||
-                             is_source_alpha(blend_control.alpha_srcblend) ||
-                             is_source_color(blend_control.alpha_destblend) ||
-                             is_source_alpha(blend_control.alpha_destblend)));
-        modification.pixel.rt0_dual_source_blend = uint32_t(
-            color_remapped && (reads_color || (reads_alpha && alpha_remapped)));
-      }
-    }
-
-    modification.pixel.color_targets_used =
-        (((normalized_color_mask >> 0) & 0xF) ? 1 : 0) |
-        (((normalized_color_mask >> 4) & 0xF) ? 2 : 0) |
-        (((normalized_color_mask >> 8) & 0xF) ? 4 : 0) |
-        (((normalized_color_mask >> 12) & 0xF) ? 8 : 0);
-    modification.pixel.set_alpha_7e3_companions(
-        host_.alpha_7e3_companions() & shader.writes_color_targets() &
-        modification.pixel.color_targets_used);
-    // The FSI path has no bit for it.
-    modification.pixel.set_fetch_2d_as_3d(IsFetch2DFrom3D(shader));
+  using DepthStencilMode =
+      SpirvShaderTranslator::Modification::DepthStencilMode;
+  if ((host_.depth_float24_convert_in_pixel_shader() ||
+       render_target_cache_.IsDrawDepthFloat24Converted()) &&
+      normalized_depth_control.z_enable &&
+      regs.Get<reg::RB_DEPTH_INFO>().depth_format ==
+          xenos::DepthRenderTargetFormat::kD24FS8) {
+    modification.pixel.depth_stencil_mode =
+        apply_polygon_offset_in_shader
+            ? (host_.depth_float24_round()
+                   ? DepthStencilMode::kFloat24RoundingPolygonOffset
+                   : DepthStencilMode::kFloat24TruncatingPolygonOffset)
+            : (host_.depth_float24_round()
+                   ? DepthStencilMode::kFloat24Rounding
+                   : DepthStencilMode::kFloat24Truncating);
+  } else if (apply_polygon_offset_in_shader) {
+    modification.pixel.depth_stencil_mode = DepthStencilMode::kPolygonOffset;
+  } else if (host_.early_depth_stencil_hint_supported() &&
+             shader.implicit_early_z_write_allowed() &&
+             (!shader.writes_color_target(0) ||
+              !draw_util::DoesCoverageDependOnAlpha(
+                  regs.Get<reg::RB_COLORCONTROL>()))) {
+    modification.pixel.depth_stencil_mode = DepthStencilMode::kEarlyHint;
   } else {
-    // The FSI shader runs the EDRAM ROP itself, so specialize it for the
-    // sample count. No new pipeline permutations, they already vary by it.
-    modification.pixel.set_fsi_msaa_samples(
-        regs.Get<reg::RB_SURFACE_INFO>().msaa_samples);
-    // Per render target, the format that drives the pack and unpack trees
-    // and whether it blends. Unlike the sample count these add pipeline
-    // permutations - the FSI render pass has no attachments to vary by - so
-    // skip render targets the draw masks off, which the shader skips anyway.
-    bool any_blending = false;
-    for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
-      if (!shader.writes_color_target(i) ||
-          !((normalized_color_mask >> (i * 4)) & 0xF)) {
-        continue;
-      }
-      modification.pixel.set_fsi_rt_format(
-          i, regs.Get<reg::RB_COLOR_INFO>(
-                     reg::RB_COLOR_INFO::rt_register_indices[i])
-                 .color_format);
-      // The shader treats 1 * source + 0 * destination as no blending.
-      if ((regs.Get<reg::RB_BLENDCONTROL>(
-                   reg::RB_BLENDCONTROL::rt_register_indices[i])
-               .value &
-           0x1FFF1FFF) != 0x00010001) {
-        any_blending = true;
-      }
-    }
-    // With no blending anywhere, the whole blending path can be left out.
-    modification.pixel.set_fsi_no_blending(!any_blending);
+    modification.pixel.depth_stencil_mode = DepthStencilMode::kNoModifiers;
   }
+
+  modification.pixel.color_targets_used =
+      (((normalized_color_mask >> 0) & 0xF) ? 1 : 0) |
+      (((normalized_color_mask >> 4) & 0xF) ? 2 : 0) |
+      (((normalized_color_mask >> 8) & 0xF) ? 4 : 0) |
+      (((normalized_color_mask >> 12) & 0xF) ? 8 : 0);
+  bool alpha_7e3_framebuffer_fetch =
+      translator_->features().alpha_7e3_framebuffer_fetch;
+  modification.pixel.alpha_7e3_companions =
+      (alpha_7e3_framebuffer_fetch
+           ? GetAlpha7e3ShaderBlendedTargets(shader, normalized_color_mask)
+           : host_.alpha_7e3_companions()) &
+      shader.writes_color_targets() & modification.pixel.color_targets_used;
+
+  // MIN/MAX blend ignores fixed-function factors on the host, but the Xbox
+  // 360 applies them. When the destination factor is ONE we pre-multiply the
+  // shader output by the source alpha. Only RT0 is supported for now. A target
+  // the shader blends itself applies the factors there.
+  if (shader.writes_color_target(0) &&
+      !(alpha_7e3_framebuffer_fetch &&
+        (modification.pixel.alpha_7e3_companions & 1))) {
+    auto blend_control = regs.Get<reg::RB_BLENDCONTROL>(
+        reg::RB_BLENDCONTROL::rt_register_indices[0]);
+    bool color_min_max = blend_control.color_comb_fcn == xenos::BlendOp::kMin ||
+                         blend_control.color_comb_fcn == xenos::BlendOp::kMax;
+    bool alpha_min_max = blend_control.alpha_comb_fcn == xenos::BlendOp::kMin ||
+                         blend_control.alpha_comb_fcn == xenos::BlendOp::kMax;
+    modification.pixel.rt0_rgb_premult_src_alpha = uint32_t(
+        color_min_max &&
+        blend_control.color_srcblend == xenos::BlendFactor::kSrcAlpha &&
+        blend_control.color_destblend == xenos::BlendFactor::kOne);
+    modification.pixel.rt0_a_premult_src_alpha = uint32_t(
+        alpha_min_max &&
+        blend_control.alpha_srcblend == xenos::BlendFactor::kSrcAlpha &&
+        blend_control.alpha_destblend == xenos::BlendFactor::kOne);
+
+    // The remap to SNORM scales the source the blend factors take, and only
+    // a single target can have a second output for them. It's needed where
+    // a source factor reads a remapped channel, and derived from the remap
+    // of the color.
+    xenos::ColorRenderTargetFormat rt0_format =
+        regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[0])
+            .color_format;
+    if ((normalized_color_mask & 0xF) && !(normalized_color_mask >> 4) &&
+        host_.CanUndoFixed16RemapForBlending(rt0_format)) {
+      bool color_remapped, alpha_remapped;
+      draw_util::GetFixed16RemappedOutputs(
+          blend_control,
+          rt0_format == xenos::ColorRenderTargetFormat::k_16_16_16_16,
+          (normalized_color_mask >> 3) & 1, color_remapped, alpha_remapped);
+      auto is_source_color = [](xenos::BlendFactor factor) {
+        return factor == xenos::BlendFactor::kSrcColor ||
+               factor == xenos::BlendFactor::kOneMinusSrcColor;
+      };
+      auto is_source_alpha = [](xenos::BlendFactor factor) {
+        return factor == xenos::BlendFactor::kSrcAlpha ||
+               factor == xenos::BlendFactor::kOneMinusSrcAlpha;
+      };
+      // The pipeline blends with these factors when the second output is
+      // enabled.
+      reg::RB_BLENDCONTROL dual_source_blend_control =
+          draw_util::GetFixed16DualSourceBlendControl(blend_control);
+      bool reads_color =
+          !color_min_max &&
+          (is_source_color(dual_source_blend_control.color_srcblend) ||
+           is_source_color(dual_source_blend_control.color_destblend));
+      // In the alpha control a color factor is the alpha one.
+      bool reads_alpha =
+          (!color_min_max &&
+           (is_source_alpha(dual_source_blend_control.color_srcblend) ||
+            is_source_alpha(dual_source_blend_control.color_destblend))) ||
+          (!alpha_min_max &&
+           (is_source_color(dual_source_blend_control.alpha_srcblend) ||
+            is_source_alpha(dual_source_blend_control.alpha_srcblend) ||
+            is_source_color(dual_source_blend_control.alpha_destblend) ||
+            is_source_alpha(dual_source_blend_control.alpha_destblend)));
+      modification.pixel.rt0_dual_source_blend = uint32_t(
+          color_remapped && (reads_color || (reads_alpha && alpha_remapped)));
+    }
+  }
+
+  modification.pixel.fetch_2d_as_3d = uint32_t(IsFetch2DFrom3D(shader));
+  modification.pixel.float16_byte_filter =
+      uint32_t(IsFloat16ByteFilterUsed(shader));
+  // A clear param_shade bit makes the interpolator flat.
+  modification.pixel.interpolators_flat =
+      uint32_t((interpolator_mask &
+                ~regs.Get<reg::SQ_INTERPOLATOR_CNTL>().param_shade) != 0);
 
   return modification.value;
 }
@@ -308,8 +367,7 @@ bool GuestSpirvShaderCache::GetGeometryShaderKey(
   SpirvShaderTranslator::Modification vertex_mod(vertex_shader_modification);
   SpirvShaderTranslator::Modification pixel_mod(pixel_shader_modification);
   bool precise_interpolation =
-      translator_->UsesPreciseInterpolationGeometryShader(
-          pixel_mod.pixel.interpolator_mask);
+      translator_->UsesPreciseInterpolationGeometryShader(pixel_mod);
   if (geometry_shader_type == PipelineGeometryShader::kNone) {
     if (!precise_interpolation) {
       return false;
@@ -353,6 +411,15 @@ bool GuestSpirvShaderCache::GetGeometryShaderKey(
   key.discard_band_cull_distances =
       vertex_mod.vertex.discard_band_cull_distances;
   key.precise_interpolation = uint32_t(precise_interpolation);
+  key.flat_interpolator_copies =
+      uint32_t(translator_->UsesFlatInterpolatorCopies(pixel_mod));
+  uint32_t bounds_interpolator =
+      SpirvShaderTranslator::GetBoundsInterpolator(pixel_mod);
+  if (bounds_interpolator != UINT32_MAX) {
+    key.bounds_interpolator =
+        1 + xe::bit_count(pixel_mod.pixel.interpolator_mask &
+                          ((UINT32_C(1) << bounds_interpolator) - 1));
+  }
   key_out = key;
   return true;
 }

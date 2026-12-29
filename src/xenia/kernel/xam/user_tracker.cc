@@ -597,15 +597,10 @@ std::optional<UserSetting> UserTracker::GetSetting(UserProfile* user,
   return UserSetting::GetDefaultSetting(setting_id);
 }
 
-bool UserTracker::GetUserSetting(uint64_t xuid, uint32_t title_id,
+bool UserTracker::GetUserSetting(UserProfile* user, uint32_t title_id,
                                  uint32_t setting_id,
                                  X_USER_PROFILE_SETTING* setting_ptr,
                                  uint32_t& extended_data_address) const {
-  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
-  if (!user) {
-    return false;
-  }
-
   auto setting = GetSetting(user, title_id, setting_id);
   if (!setting) {
     return false;
@@ -892,7 +887,17 @@ std::span<const uint8_t> UserTracker::GetIcon(uint64_t xuid, uint32_t title_id,
     case XTileType::kLocalGamerTileSmall:
     case XTileType::kPersonalGamerTile:
     case XTileType::kPersonalGamerTileSmall:
+    case XTileType::kAvatarGamerTile:
+    case XTileType::kAvatarGamerTileSmall:
       return user->GetProfileIcon(tile_type);
+    case XTileType::kAvatarFullBody: {
+      const auto gpd = user->GetGpd(title_id);
+      if (!gpd) {
+        return {};
+      }
+
+      return gpd->GetImage(kXdbfIdAvatarFullBody);
+    }
 
     default:
       XELOGW("{}: Unsupported tile_type: {:08X} for title: {:08X} Id: {:16X}",
@@ -900,6 +905,39 @@ std::span<const uint8_t> UserTracker::GetIcon(uint64_t xuid, uint32_t title_id,
   }
 
   return {};
+}
+
+bool UserTracker::WriteIcon(uint64_t xuid, uint32_t title_id,
+                            XTileType tile_type, std::span<const uint8_t> png) {
+  auto user = kernel_state()->xam_state()->GetUserProfile(xuid);
+  if (!user || png.empty()) {
+    return false;
+  }
+
+  switch (tile_type) {
+    case XTileType::kGamerTile:
+    case XTileType::kGamerTileSmall:
+    case XTileType::kPersonalGamerTile:
+    case XTileType::kPersonalGamerTileSmall:
+    case XTileType::kAvatarGamerTile:
+    case XTileType::kAvatarGamerTileSmall:
+      user->WriteProfileIcon(tile_type, png);
+      return true;
+    case XTileType::kAvatarFullBody: {
+      const auto gpd = user->GetGpd(title_id);
+      if (!gpd) {
+        return false;
+      }
+
+      gpd->UpsertImage(kXdbfIdAvatarFullBody, png);
+      return user->WriteGpd(title_id);
+    }
+
+    default:
+      XELOGW("{}: Unsupported tile_type: {:08X} for title: {:08X}", __func__,
+             static_cast<uint32_t>(tile_type), title_id);
+      return false;
+  }
 }
 
 void UserTracker::RefreshTitleSummary(uint64_t xuid, uint32_t title_id) {

@@ -19,8 +19,10 @@
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/smc.h"
 #include "xenia/kernel/title_id_utils.h"
+#include "xenia/kernel/usb_microphone.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/voice_headset.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -51,8 +53,6 @@ DECLARE_string(cl);
 
 namespace xe {
 namespace kernel {
-
-constexpr std::chrono::milliseconds kDeferredOverlappedDelayMillis(25);
 
 // This is a global object initialized with the XboxkrnlModule.
 // It references the current kernel state object that all kernel methods should
@@ -88,6 +88,9 @@ KernelState::KernelState(Emulator* emulator)
       kMemoryProtectRead | kMemoryProtectWrite);
 
   xenia_assert(fixed_alloc_worked);
+
+  usb_microphone_ = std::make_unique<UsbMicrophone>(this);
+  voice_headset_ = std::make_unique<VoiceHeadset>(this);
 }
 
 KernelState::~KernelState() {
@@ -103,6 +106,9 @@ KernelState::~KernelState() {
   guest_scheduler_->Shutdown();
   // Guest code may have re-armed one since.
   XTimer::CancelAll();
+  // Their recording and playback threads queue DPCs.
+  usb_microphone_.reset();
+  voice_headset_.reset();
   for (auto& dpcs : processor_dpcs_) {
     dpcs.thread.reset();
     dpcs.event.reset();
@@ -1198,17 +1204,29 @@ void KernelState::PowerOff() {
   TerminateTitle();
 }
 
-void KernelState::RegisterThread(XThread* thread) {
+uint32_t KernelState::RegisterThread(XThread* thread, uint32_t process) {
   auto global_lock = global_critical_region_.Acquire();
-  threads_by_id_[thread->thread_id()] = thread;
+  // Host threads aren't console threads, so they take no title thread ID even
+  // in the title process.
+  auto& table =
+      thread->is_guest_thread() &&
+              memory_->TranslateVirtual<X_KPROCESS*>(process)->process_type ==
+                  X_PROCTYPE_TITLE
+          ? title_thread_ids_
+          : system_thread_ids_;
+  const uint32_t thread_id = table.Allocate();
+  threads_by_id_[thread_id] = thread;
+  return thread_id;
 }
 
 void KernelState::UnregisterThread(XThread* thread) {
   auto global_lock = global_critical_region_.Acquire();
-  auto it = threads_by_id_.find(thread->thread_id());
-  if (it != threads_by_id_.end()) {
-    threads_by_id_.erase(it);
-  }
+  const uint32_t thread_id = thread->thread_id();
+  threads_by_id_.erase(thread_id);
+  auto& table = thread_id >> 24 == title_thread_ids_.high_byte()
+                    ? title_thread_ids_
+                    : system_thread_ids_;
+  table.Release(thread_id);
 }
 
 // The kernel only notifies DLLs about threads of the title process. A thread of
@@ -1427,6 +1445,32 @@ void KernelState::PendOverlapped(uint32_t overlapped_ptr) {
   }
 }
 
+std::function<void(std::function<X_RESULT(uint32_t&, uint32_t&)>)>
+KernelState::PendCancelableOverlapped(uint32_t overlapped_ptr) {
+  PendOverlapped(overlapped_ptr);
+  const X_HANDLE thread_handle = XThread::GetCurrentThreadHandle();
+  const auto id = cancelable_overlapped_.Add(overlapped_ptr, thread_handle);
+  return [this, overlapped_ptr, thread_handle,
+          id](std::function<X_RESULT(uint32_t&, uint32_t&)> callback) {
+    if (!cancelable_overlapped_.Claim(overlapped_ptr, id)) {
+      return;
+    }
+    uint32_t extended_error, length;
+    const X_RESULT result = callback(extended_error, length);
+    CompleteOverlappedEx(overlapped_ptr, result, extended_error, length,
+                         thread_handle);
+  };
+}
+
+void KernelState::CancelOverlapped(uint32_t overlapped_ptr) {
+  if (const auto thread_handle =
+          cancelable_overlapped_.Cancel(overlapped_ptr)) {
+    CompleteOverlappedEx(overlapped_ptr, X_ERROR_CANCELLED,
+                         X_HRESULT_FROM_WIN32(X_ERROR_CANCELLED), 0,
+                         *thread_handle);
+  }
+}
+
 void KernelState::CompleteOverlappedImmediate(uint32_t overlapped_ptr,
                                               X_RESULT result) {
   // TODO(gibbed): there are games that check 'length' of overlapped as
@@ -1493,8 +1537,6 @@ void KernelState::CompleteOverlappedDeferredEx(
     if (pre_callback) {
       pre_callback();
     }
-    // 5454082B infinitely loads free roam in netplay without sleep.
-    xe::threading::Sleep(kDeferredOverlappedDelayMillis);
     uint32_t extended_error, length;
     auto result = completion_callback(extended_error, length);
     CompleteOverlappedEx(overlapped_ptr, result, extended_error, length,
@@ -1654,7 +1696,7 @@ bool KernelState::QueueProcessorDpc(uint8_t cpu, uint32_t dpc_ptr,
     if (dpcs.Find(dpc_ptr) != dpcs.queue.end()) {
       return false;
     }
-    dpcs.queue.push_back({dpc_ptr, arg1, arg2});
+    dpcs.queue.push_back({dpc_ptr, arg1, arg2, nullptr});
   }
   // Only the guest's copy, the runner takes the arguments from the queue.
   auto dpc = memory()->TranslateVirtual<XDPC*>(dpc_ptr);
@@ -1662,6 +1704,16 @@ bool KernelState::QueueProcessorDpc(uint8_t cpu, uint32_t dpc_ptr,
   dpc->arg2 = arg2;
   dpcs.event->Set(0, false);
   return true;
+}
+
+void KernelState::QueueProcessorHostDpc(
+    uint8_t cpu, std::function<void(cpu::ppc::PPCContext*)> routine) {
+  auto& dpcs = processor_dpcs_[cpu];
+  {
+    std::lock_guard lock(dpcs.lock);
+    dpcs.queue.push_back({0, 0, 0, std::move(routine)});
+  }
+  dpcs.event->Set(0, false);
 }
 
 bool KernelState::IsProcessorDpcQueued(uint8_t cpu, uint32_t dpc_ptr) {
@@ -1701,10 +1753,14 @@ void KernelState::RunProcessorDpcs(uint8_t cpu) {
         if (dpcs.queue.empty()) {
           break;
         }
-        entry = dpcs.queue.front();
+        entry = std::move(dpcs.queue.front());
         dpcs.queue.pop_front();
       }
-      xboxkrnl::xeRunDpc(context, entry.dpc_ptr, entry.arg1, entry.arg2);
+      if (entry.host_routine) {
+        entry.host_routine(context);
+      } else {
+        xboxkrnl::xeRunDpc(context, entry.dpc_ptr, entry.arg1, entry.arg2);
+      }
     }
     EndDPCImpersonation(context, dpc_scope);
   }
