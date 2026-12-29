@@ -144,7 +144,11 @@ object KiwiLogs {
                 val budget = (SHARED_BYTES - reportBytes).coerceAtLeast(0)
                 recent(sessions, SESSIONS_KEPT, budget, now).first.forEach { file("logs/${it.name}", it) }
             }
-            files?.let { file("kiwi360.config.toml", File(it, "kiwi360.config.toml")) }
+            files?.let {
+                file("kiwi360.config.toml", File(it, "kiwi360.config.toml"))
+                // Set aside at startup when it could not be read.
+                file("kiwi360.config.toml.bad", File(it, "kiwi360.config.toml.bad"))
+            }
             exitReasons(context, ::text)
         }
         zipFile

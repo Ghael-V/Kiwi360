@@ -10,6 +10,9 @@
 #include "config.h"
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string_view>
@@ -30,6 +33,10 @@
 #include "xenia/vfs/xbe_metadata.h"
 #include "xenia/vfs/xex_metadata.h"
 #include "xenia/vfs/zar_metadata.h"
+
+#if !XE_PLATFORM_WIN32
+#include <unistd.h>
+#endif
 
 toml::parse_result ParseFile(const std::filesystem::path& filename) {
   return toml::parse_file(xe::path_to_utf8(filename));
@@ -87,10 +94,65 @@ toml::parse_result ParseConfig(const std::filesystem::path& config_path) {
   try {
     return ParseFile(config_path);
   } catch (toml::parse_error& e) {
+#if XE_PLATFORM_ANDROID
+    // Kiwi360: the user can't reach this file to repair it, and stopping here
+    // would close the app on every start. Set it aside and use the defaults.
+    auto bad_path = config_path;
+    bad_path += ".bad";
+    std::error_code ec;
+    std::filesystem::rename(config_path, bad_path, ec);
+    XELOGE("Failed to parse config file '{}', using the defaults ({}): {}",
+           xe::strip_pii(xe::path_to_utf8(config_path)),
+           ec ? "it could not be set aside" : "kept as .bad",
+           xe::strip_pii(e.what()));
+#else
     xe::FatalError(fmt::format("Failed to parse config file '{}':\n\n{}",
                                config_path, e.what()));
+#endif
     return toml::parse_result();
   }
+}
+
+// Kiwi360: replaces the file in one step, once its contents are on the disk. If
+// the device goes down while writing in place, the file can keep its new size
+// without its contents.
+bool WriteConfigFile(const std::filesystem::path& path,
+                     std::string_view contents) {
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+
+  {
+    // Saved on every start, usually without changes.
+    std::ifstream current(path, std::ios::binary);
+    if (current.is_open() &&
+        std::string(std::istreambuf_iterator<char>(current), {}) == contents) {
+      return true;
+    }
+  }
+
+  auto temp_path = path;
+  temp_path += ".tmp";
+  FILE* handle = xe::filesystem::OpenFile(temp_path, "wb");
+  if (!handle) {
+    return false;
+  }
+  bool written =
+      fwrite(contents.data(), 1, contents.size(), handle) == contents.size();
+  written = fflush(handle) == 0 && written;
+#if !XE_PLATFORM_WIN32
+  written = fsync(fileno(handle)) == 0 && written;
+#endif
+  written = fclose(handle) == 0 && written;
+
+  std::error_code ec;
+  if (written) {
+    std::filesystem::rename(temp_path, path, ec);
+    if (!ec) {
+      return true;
+    }
+  }
+  std::filesystem::remove(temp_path, ec);
+  return false;
 }
 
 void PrintConfigToLog(const std::filesystem::path& file_path) {
@@ -442,11 +504,7 @@ void SaveGameConfig(uint32_t title_id, const toml::table& config_table) {
 
   try {
     xe::filesystem::CreateParentFolder(game_config_path);
-    std::ofstream file(game_config_path);
-    if (!file.is_open()) {
-      throw std::runtime_error("Failed to open file for writing");
-    }
-
+    std::ostringstream file;
     file << "# Game-specific config overrides\n";
     file << "# Title ID: " << fmt::format("{:08X}", title_id) << "\n\n";
     // Double quotes, like the main config.
@@ -454,7 +512,9 @@ void SaveGameConfig(uint32_t title_id, const toml::table& config_table) {
                                  toml::toml_formatter::default_flags &
                                      ~toml::format_flags::allow_literal_strings)
          << "\n";
-    file.close();
+    if (!WriteConfigFile(game_config_path, file.str())) {
+      throw std::runtime_error("Failed to write the file");
+    }
 
     XELOGI("Saved game config for title {:08X}", title_id);
   } catch (const std::exception& e) {
@@ -705,13 +765,9 @@ void SaveConfig() {
   // save the config file
   xe::filesystem::CreateParentFolder(config_path);
 
-  auto handle = xe::filesystem::OpenFile(config_path, "wb");
-  if (!handle) {
-    XELOGE("Failed to open '{}' for writing.",
+  if (!WriteConfigFile(config_path, {sb.buffer(), sb.length()})) {
+    XELOGE("Failed to write '{}'.",
            xe::strip_pii(xe::path_to_utf8(config_path)));
-  } else {
-    fwrite(sb.buffer(), 1, sb.length(), handle);
-    fclose(handle);
   }
 
   // Notify that config was saved
