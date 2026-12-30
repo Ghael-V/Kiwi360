@@ -85,6 +85,14 @@ class GraphicsSystem {
   void OnHostGpuLossFromAnyThread(bool is_responsible,
                                   std::string_view reason = {});
 
+  // Kiwi360: tells the player that the host GPU driver can't run the emulator,
+  // from any thread. False if there's no frontend to show it, and the caller
+  // then reports a fatal error as usual.
+  bool KiwiReportSetupFailure(std::string_view reason);
+  bool kiwi_setup_failure_reported() const {
+    return kiwi_setup_failure_reported_.load();
+  }
+
   RegisterFile* register_file() { return register_file_; }
   CommandProcessor* command_processor() const {
     return command_processor_.get();
@@ -200,6 +208,7 @@ class GraphicsSystem {
   std::unique_ptr<ui::Presenter> presenter_;
 
   std::atomic_flag host_gpu_loss_reported_;
+  std::atomic<bool> kiwi_setup_failure_reported_{false};
 };
 
 }  // namespace gpu

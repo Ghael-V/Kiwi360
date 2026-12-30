@@ -558,7 +558,16 @@ void CommandProcessor::SetTitleStateSuffix(std::string suffix) {
 
 void CommandProcessor::WorkerThreadMain() {
   if (!SetupContext()) {
-    xe::FatalError("Unable to setup command processor internal state");
+    constexpr std::string_view kSetupFailure =
+        "Unable to setup command processor internal state";
+    if (!graphics_system_->KiwiReportSetupFailure(kSetupFailure)) {
+      xe::FatalError(kSetupFailure);
+    }
+    // The report stays on the screen until the player leaves. Nothing queued
+    // for this thread can run without a context.
+    while (worker_running_) {
+      xe::threading::Sleep(std::chrono::milliseconds(50));
+    }
     return;
   }
   SetTitleStateSuffix(MakeTitleStateSuffix());

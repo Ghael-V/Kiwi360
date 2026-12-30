@@ -760,6 +760,11 @@ void EmulatorApp::EmulatorThread() {
     // graphics/audio backends pick up the right values.
     config::LoadGameConfigForFile(GameConfigFile(abs_path));
     if (XFAILED(result = emulator_->SetupSubsystems())) {
+      if (emulator_->graphics_system() &&
+          emulator_->graphics_system()->kiwi_setup_failure_reported()) {
+        // Kiwi360: the frontend is showing why, until the player leaves.
+        return;
+      }
       xe::FatalError(fmt::format("Failed to setup subsystems: {:08X}", result));
       app_context().RequestDeferredQuit();
       return;

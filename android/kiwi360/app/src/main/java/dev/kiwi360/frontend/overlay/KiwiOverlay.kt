@@ -45,7 +45,8 @@ class KiwiOverlay(
 ) {
     data class Request(val id: Long, val json: JSONObject)
     data class Toast(val serial: Long, val kind: String, val title: String, val text: String)
-    data class Crash(val text: String, val reportPath: String?, val gpu: Boolean = false)
+    /** [kind] is empty for the game's own crashes, "gpu" for a lost device and "gpu_setup" for a driver that can't be used. */
+    data class Crash(val text: String, val reportPath: String?, val kind: String = "")
 
     internal val requests = mutableStateListOf<Request>()
     internal val toasts = mutableStateListOf<Toast>()
@@ -109,7 +110,7 @@ class KiwiOverlay(
             )
             "crash" -> {
                 val text = json.optString("text")
-                crash = Crash(text, saveCrashReport(text), json.optString("title") == "gpu")
+                crash = Crash(text, saveCrashReport(text), json.optString("title"))
                 // Recommended settings the game was trying out failed.
                 dev.kiwi360.frontend.aiconfig.AiConfigStore.onFatal(activity)
             }

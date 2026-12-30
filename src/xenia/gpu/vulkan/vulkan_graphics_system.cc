@@ -31,6 +31,9 @@ X_STATUS VulkanGraphicsSystem::Setup(cpu::Processor* processor,
   provider_ = xe::ui::vulkan::VulkanProvider::Create(true, with_presentation);
   if (!provider_) {
     XELOGE("Vulkan provider creation failed");
+    if (KiwiReportSetupFailure("Vulkan provider creation failed")) {
+      return X_STATUS_UNSUCCESSFUL;
+    }
     xe::FatalError(
         "Unable to initialize the Vulkan graphics subsystem.\n"
         "\n"

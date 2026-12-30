@@ -553,8 +553,14 @@ private fun CrashScreen(overlay: KiwiOverlay, crash: KiwiOverlay.Crash) {
         Modifier.fillMaxSize().background(Color(0xFF1E211C)).pointerInput(Unit) { detectTapGestures { } },
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 56.dp, vertical = 28.dp)) {
-            Text(stringResource(R.string.crash_title), color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light)
-            Text(stringResource(if (crash.gpu) R.string.crash_body_gpu else R.string.crash_body), color = Color.White.copy(alpha = 0.75f), fontSize = 16.sp)
+            val title = if (crash.kind == "gpu_setup") R.string.crash_title_gpu_setup else R.string.crash_title
+            val body = when (crash.kind) {
+                "gpu" -> R.string.crash_body_gpu
+                "gpu_setup" -> R.string.crash_body_gpu_setup
+                else -> R.string.crash_body
+            }
+            Text(stringResource(title), color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Light)
+            Text(stringResource(body), color = Color.White.copy(alpha = 0.75f), fontSize = 16.sp)
             if (crash.reportPath != null) {
                 Text(stringResource(R.string.crash_saved, crash.reportPath), color = Kiwi.GreenPale, fontSize = 13.sp)
             }

@@ -347,6 +347,20 @@ void GraphicsSystem::OnHostGpuLossFromAnyThread(bool is_responsible,
   xe::FatalError(kMessage);
 }
 
+bool GraphicsSystem::KiwiReportSetupFailure(std::string_view reason) {
+  XELOGE("{} graphics setup failed: {}", name(), reason);
+  FlushLog();
+  if (!xe::ui::kiwi_ui::ShowCrash(
+          "gpu_setup",
+          fmt::format("The emulator's graphics could not be set up with this "
+                      "GPU driver.\n\nBackend: {}\nReason: {}",
+                      name(), reason))) {
+    return false;
+  }
+  kiwi_setup_failure_reported_ = true;
+  return true;
+}
+
 uint32_t GraphicsSystem::ReadRegisterThunk(void* ppc_context,
                                            GraphicsSystem* gs, uint32_t addr) {
   return gs->ReadRegister(addr);

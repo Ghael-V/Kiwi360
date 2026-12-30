@@ -107,6 +107,8 @@
     <string name="crash_title">El juego se ha detenido</string>
     <string name="crash_body">El juego emulado ha sufrido un error del que Kiwi360 no puede recuperarse.</string>
     <string name="crash_body_gpu">El driver gráfico ha dejado de responder y el juego no puede seguir. Probar otro driver de GPU puede ayudar.</string>
+    <string name="crash_title_gpu_setup">El juego no puede arrancar</string>
+    <string name="crash_body_gpu_setup">Kiwi360 no puede usar este driver de GPU. Elige otro en Driver de GPU. Si tu GPU es Adreno, prueba un Turnip.</string>
     <string name="crash_saved">Informe guardado en %1$s</string>
     <string name="crash_back">Volver a la biblioteca</string>
     <string name="crash_scroll">Desplazar el informe</string>
