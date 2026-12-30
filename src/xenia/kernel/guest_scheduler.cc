@@ -2331,7 +2331,8 @@ void GuestScheduler::WatchdogLoop() {
       last_frame_number_ = frame;
       no_progress_ticks_ = 0;
       no_progress_reported_ = false;
-    } else if (++no_progress_ticks_ >= kNoProgressReportTicks &&
+    } else if (++no_progress_ticks_ >= (frame ? kNoProgressReportTicks
+                                              : kNoFirstFrameReportTicks) &&
                !no_progress_reported_) {
       no_progress_reported_ = true;
       ReportNoProgress();

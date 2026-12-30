@@ -342,6 +342,9 @@ class GuestScheduler {
   // waiting on something none of them will produce. Triggered off the present
   // counter, it dumps what every CPU is running or waiting on.
   static constexpr uint32_t kNoProgressReportTicks = 2000;  // ~2 s
+  // Kiwi360: before the first frame, titles take several seconds to load and
+  // to have their code compiled without anything being wrong.
+  static constexpr uint32_t kNoFirstFrameReportTicks = 30000;  // ~30 s
   uint32_t last_frame_number_ = 0;
   uint32_t no_progress_ticks_ = 0;
   bool no_progress_reported_ = false;
