@@ -630,7 +630,8 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // GPU is about to run out of queued work, so the GPU executes them while the
   // rest of a ring buffer burst is recorded. A burst grows with how far the
   // guest is ahead, and can hold most of a frame.
-  void EndSubmissionIfGpuStarved();
+  // Kiwi360: |after_copy| is a call after a resolve, with no render pass open.
+  void EndSubmissionIfGpuStarved(bool after_copy);
   bool AwaitAllQueueOperationsCompletion() {
     CheckSubmissionCompletionAndDeviceLoss(GetCurrentSubmission());
     return !submission_open_ &&

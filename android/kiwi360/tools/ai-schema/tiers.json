@@ -58,6 +58,7 @@
   "non_seamless_cube_map",
   "execute_unclipped_draw_vs_on_cpu",
   "kiwi_async_submit",
+  "kiwi_submit_when_gpu_idle",
   "kiwi_batch_memexport_readback",
   "kiwi_cache_constant_descriptor_sets",
   "kiwi_cache_texture_descriptor_sets",
@@ -227,6 +228,23 @@
     {
      "name": "Always float32",
      "value": 1
+    }
+   ]
+  },
+  "kiwi_submit_when_gpu_idle": {
+   "type": "int",
+   "enum": [
+    {
+     "name": "Never",
+     "value": 0
+    },
+    {
+     "name": "Between render passes",
+     "value": 1
+    },
+    {
+     "name": "Also between draws",
+     "value": 2
     }
    ]
   },

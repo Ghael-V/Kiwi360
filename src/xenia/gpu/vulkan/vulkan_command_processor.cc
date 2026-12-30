@@ -75,6 +75,15 @@ DEFINE_bool(kiwi_async_submit, true,
             "them on a worker thread, overlapping with recording the next one.",
             "Kiwi360");
 
+DEFINE_int32(kiwi_submit_when_gpu_idle, 2,
+             "Submit the commands recorded so far when the GPU is about to run "
+             "out of work, instead of at the end of the guest's burst.\n"
+             " 0: Never.\n"
+             " 1: Only after resolves, never splitting a render pass, which "
+             "costs a tile-based GPU a store and a load.\n"
+             " 2: Also between draws.",
+             "Kiwi360");
+
 DEFINE_bool(kiwi_cache_texture_descriptor_sets, true,
             "Reuse texture and sampler descriptor sets with the same contents "
             "across draws and frames instead of writing new ones.",
@@ -3000,15 +3009,23 @@ void VulkanCommandProcessor::OnPrimaryBufferEnd() {
   }
 }
 
-void VulkanCommandProcessor::EndSubmissionIfGpuStarved() {
+void VulkanCommandProcessor::EndSubmissionIfGpuStarved(bool after_copy) {
   // Bounds the submissions in a frame.
   constexpr uint32_t kMinDraws = 128;
   constexpr uint32_t kDrawsPerCheck = 16;
+  constexpr uint32_t kMinDrawsAfterCopy = 32;
   // One earlier submission may still be queued, so the GPU has work while this
   // one is replayed.
   constexpr uint64_t kMaxQueuedSubmissions = 1;
   const uint32_t draw_count = submission_in_progress_.draw_count;
-  if (draw_count < kMinDraws || draw_count % kDrawsPerCheck) {
+  const int32_t mode = cvars::kiwi_submit_when_gpu_idle;
+  if (after_copy) {
+    if (mode != 1 || draw_count < kMinDrawsAfterCopy || !submission_open_ ||
+        in_render_pass_ || scratch_buffer_used_) {
+      return;
+    }
+  } else if (mode < 2 || draw_count < kMinDraws ||
+             draw_count % kDrawsPerCheck) {
     return;
   }
   if (GetCompletedSubmission() + kMaxQueuedSubmissions + 1 <
@@ -5120,7 +5137,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
     }
   }
 
-  EndSubmissionIfGpuStarved();
+  EndSubmissionIfGpuStarved(false);
 
   return true;
 }
@@ -5708,6 +5725,7 @@ bool VulkanCommandProcessor::IssueCopy() {
   }
 
   SubmitRequestedResolve();
+  EndSubmissionIfGpuStarved(true);
 
   return true;
 }

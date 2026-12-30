@@ -319,6 +319,29 @@
    "description": "Write mid-frame submissions into Vulkan command buffers and submit them on a worker thread, overlapping with recording the next one."
   },
   {
+   "key": "kiwi_submit_when_gpu_idle",
+   "tier": "allow",
+   "source": "hidden",
+   "cvar_type": "int",
+   "default": "2",
+   "type": "enum",
+   "enum": [
+    {
+     "name": "Never",
+     "value": 0
+    },
+    {
+     "name": "Between render passes",
+     "value": 1
+    },
+    {
+     "name": "Also between draws",
+     "value": 2
+    }
+   ],
+   "description": "Submit the commands recorded so far when the GPU is about to run out of work, instead of at the end of the guest's burst. 0: Never. 1: Only after resolves, never splitting a render pass, which costs a tile-based GPU a store and a load. 2: Also between draws."
+  },
+  {
    "key": "kiwi_batch_memexport_readback",
    "tier": "allow",
    "source": "hidden",
