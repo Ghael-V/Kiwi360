@@ -72,7 +72,7 @@
     <string name="opt_reset">Restore defaults</string>
     <string name="opt_language">Console language</string>
     <string name="opt_online">Live play</string>
-    <string name="opt_online_detail">Over the internet, sessions are listed on public Nostr relays and the router opens ports (UPnP)</string>
+    <string name="opt_online_detail">Over the internet, sessions are listed on public Nostr relays, the router opens ports (UPnP) and files games kept on Live are downloaded from GitHub</string>
     <string name="opt_online_internet">Internet</string>
     <string name="opt_online_lan">Local network</string>
     <string name="opt_language_detail">Games that include it start in it; others in their own default</string>
@@ -238,6 +238,11 @@
     <string name="xe_signed_in">Signed in</string>
     <string name="xe_signed_out">Signed out</string>
     <string name="xe_screenshot">Screenshot saved</string>
+    <string name="xe_live_files_skipped">Online files skipped, they need a newer title update</string>
+    <string name="xe_live_files_newer">Online files are from a newer version, may crash</string>
+    <string name="xe_live_connected">Connected</string>
+    <string name="xe_live_disconnected">Disconnected</string>
+    <string name="xe_live_relay">Relay Connected</string>
     <string name="xe_message_box">Message</string>
     <string name="xe_ok">OK</string>
     <string name="xe_cancel">Cancel</string>

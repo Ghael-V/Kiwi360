@@ -72,7 +72,7 @@
     <string name="opt_reset">Restablecer</string>
     <string name="opt_language">Idioma de la consola</string>
     <string name="opt_online">Juego en Live</string>
-    <string name="opt_online_detail">Por internet, las partidas se anuncian en relays públicos de Nostr y el router abre puertos (UPnP)</string>
+    <string name="opt_online_detail">Por internet, las partidas se anuncian en relays públicos de Nostr, el router abre puertos (UPnP) y los archivos que los juegos tenían en Live se descargan de GitHub</string>
     <string name="opt_online_internet">Internet</string>
     <string name="opt_online_lan">Red local</string>
     <string name="opt_language_detail">Los juegos que lo incluyen arrancan en él; los demás, en el suyo por defecto</string>
@@ -238,6 +238,11 @@
     <string name="xe_signed_in">Sesión iniciada</string>
     <string name="xe_signed_out">Sesión cerrada</string>
     <string name="xe_screenshot">Captura guardada</string>
+    <string name="xe_live_files_skipped">Archivos de Live omitidos: necesitan una actualización del juego más reciente</string>
+    <string name="xe_live_files_newer">Los archivos de Live son de una versión más reciente del juego: podría cerrarse</string>
+    <string name="xe_live_connected">Conectado</string>
+    <string name="xe_live_disconnected">Desconectado</string>
+    <string name="xe_live_relay">Relay conectado</string>
     <string name="xe_message_box">Mensaje</string>
     <string name="xe_ok">Aceptar</string>
     <string name="xe_cancel">Cancelar</string>

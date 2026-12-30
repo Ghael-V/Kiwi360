@@ -18,6 +18,7 @@
 
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
+#include "xenia/app/kiwi_downloader.h"
 #include "xenia/base/assert.h"
 #include "xenia/base/cvar.h"
 #include "xenia/base/debugging.h"
@@ -534,15 +535,17 @@ bool EmulatorApp::OnInitialize() {
   // Create the emulator but don't initialize so we can setup the window.
   emulator_ =
       std::make_unique<Emulator>("", storage_root, content_root, cache_root);
-#if !XE_PLATFORM_ANDROID
-  // Kiwi360: no wx downloader on Android; Live file downloads stay off there.
+#if XE_PLATFORM_ANDROID
+  // Kiwi360: through the frontend, there's no wx downloader on Android.
+  emulator_->set_downloader(KiwiDownload);
+#else
   downloader_ = std::make_unique<ui::HttpDownloader>();
   emulator_->set_downloader(
       [this](const std::string& url, std::vector<uint8_t>& out) {
         std::lock_guard lock(downloader_mutex_);
         return downloader_->DownloadToMemory(url, out);
       });
-#endif  // !XE_PLATFORM_ANDROID
+#endif  // XE_PLATFORM_ANDROID
 
 #if XE_PLATFORM_WIN32 && XE_ARCH_AMD64 == 1
   if (cvars::enable_rdrand_ntdll_patch) {

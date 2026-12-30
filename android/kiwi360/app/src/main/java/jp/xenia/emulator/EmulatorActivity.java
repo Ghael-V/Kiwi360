@@ -24,6 +24,7 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 
 import dev.kiwi360.frontend.GameLauncher;
+import dev.kiwi360.frontend.LiveFileDownloader;
 import dev.kiwi360.frontend.aiconfig.AiConfigStore;
 import dev.kiwi360.frontend.library.PlayTimeTracker;
 import dev.kiwi360.frontend.logs.KiwiLogs;
@@ -214,6 +215,7 @@ public class EmulatorActivity extends WindowedAppActivity {
         });
         current = new WeakReference<>(this);
         nativeSetUiHost(true);
+        nativeSetDownloadHost();
         final String gameKey = intent.getStringExtra("kiwi.game_key");
         if (gameKey != null && !gameKey.isEmpty()) {
             playTime = new PlayTimeTracker(this, gameKey);
@@ -273,6 +275,15 @@ public class EmulatorActivity extends WindowedAppActivity {
                 nativeUiRespond(id, "{\"cancelled\":true}".getBytes(StandardCharsets.UTF_8));
             }
         });
+    }
+
+    // Downloads for the emulator (xenia/app/kiwi_downloader_android.cc).
+    private static native void nativeSetDownloadHost();
+
+    /** From native code, on any thread but the main one. Null if it fails. */
+    @SuppressWarnings("unused")
+    private static byte[] onNativeDownload(final String url) {
+        return LiveFileDownloader.download(url);
     }
 
     // X_INPUT_GAMEPAD button bits.
