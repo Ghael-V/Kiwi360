@@ -291,8 +291,34 @@ void VulkanCommandProcessor::PollCompletedSubmission() {
 
 bool VulkanCommandProcessor::AwaitSubmissionForHeldSignalsWithTimeout(
     uint64_t submission, uint64_t timeout_ns) {
-  return !device_lost_ && submission < GetCurrentSubmission() &&
-         completion_timeline_.AwaitSubmissionWithTimeout(submission,
+  if (device_lost_ || submission >= GetCurrentSubmission()) {
+    return false;
+  }
+  if (submission > kiwi_submitted_through_.load(std::memory_order_acquire)) {
+    // Kiwi360: still queued for the submit worker, so there's no fence to wait
+    // on yet. Without waiting here, the caller would spin until there is.
+    const auto wait_start = std::chrono::steady_clock::now();
+    {
+      std::unique_lock<std::mutex> lock(kiwi_submit_mutex_);
+      kiwi_submit_idle_cv_.wait_for(
+          lock, std::chrono::nanoseconds(timeout_ns), [this, submission]() {
+            return submission <=
+                       kiwi_submitted_through_.load(
+                           std::memory_order_acquire) ||
+                   (kiwi_submit_jobs_.empty() && !kiwi_submit_busy_);
+          });
+    }
+    const uint64_t waited_ns =
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now() - wait_start)
+                     .count());
+    if (submission > kiwi_submitted_through_.load(std::memory_order_acquire) ||
+        waited_ns >= timeout_ns) {
+      return true;
+    }
+    timeout_ns -= waited_ns;
+  }
+  return completion_timeline_.AwaitSubmissionWithTimeout(submission,
                                                          timeout_ns);
 }
 
@@ -6643,9 +6669,8 @@ void VulkanCommandProcessor::KiwiSubmitWorkerMain() {
     lock.lock();
     kiwi_free_deferred_.push_back(std::move(job.commands));
     kiwi_submit_busy_ = false;
-    if (kiwi_submit_jobs_.empty()) {
-      kiwi_submit_idle_cv_.notify_all();
-    }
+    // Also for those waiting for this submission alone.
+    kiwi_submit_idle_cv_.notify_all();
   }
   kiwi_submit_busy_ = false;
   kiwi_submit_idle_cv_.notify_all();
