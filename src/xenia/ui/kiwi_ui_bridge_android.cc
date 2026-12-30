@@ -10,11 +10,11 @@
 
 #include <atomic>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
-#include "xenia/base/main_android.h"
 #include "xenia/ui/kiwi_ui_bridge.h"
 
 DEFINE_bool(kiwi_compose_ui, true,
@@ -31,15 +31,12 @@ namespace {
 std::mutex host_mutex;
 jclass host_class = nullptr;
 jmethodID host_on_request = nullptr;
+JavaVM* host_java_vm = nullptr;
 std::atomic<uint64_t> next_request_id{1};
 std::mutex response_mutex;
 std::unordered_map<uint64_t, std::string> responses;
 
-bool Send(uint64_t id, const std::string& json) {
-  JNIEnv* env = GetAndroidThreadJniEnv();
-  if (!env) {
-    return false;
-  }
+bool SendFromJavaThread(JNIEnv* env, uint64_t id, const std::string& json) {
   jclass cls;
   jmethodID method;
   {
@@ -65,6 +62,35 @@ bool Send(uint64_t id, const std::string& json) {
     return false;
   }
   return true;
+}
+
+bool Send(uint64_t id, const std::string& json) {
+  JavaVM* java_vm;
+  {
+    std::lock_guard<std::mutex> lock(host_mutex);
+    java_vm = host_java_vm;
+  }
+  if (!java_vm) {
+    return false;
+  }
+  JNIEnv* env = nullptr;
+  if (java_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) ==
+      JNI_OK) {
+    return SendFromJavaThread(env, id, json);
+  }
+  // The emulator's own threads (GPU commands, guest code) aren't known to the
+  // Java VM, and guest code runs on fiber stacks, which it doesn't expect. The
+  // request only gets posted to the main thread, so this is short.
+  bool sent = false;
+  std::thread([&]() {
+    JNIEnv* thread_env = nullptr;
+    if (java_vm->AttachCurrentThread(&thread_env, nullptr) != JNI_OK) {
+      return;
+    }
+    sent = SendFromJavaThread(thread_env, id, json);
+    java_vm->DetachCurrentThread();
+  }).join();
+  return sent;
 }
 
 }  // namespace
@@ -130,6 +156,7 @@ Java_jp_xenia_emulator_EmulatorActivity_nativeSetUiHost(JNIEnv* env,
     host_on_request = nullptr;
   }
   if (enabled) {
+    env->GetJavaVM(&host_java_vm);
     host_on_request =
         env->GetStaticMethodID(clazz, "onNativeUiRequest", "(J[B)V");
     if (host_on_request) {
