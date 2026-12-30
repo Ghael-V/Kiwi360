@@ -78,6 +78,9 @@ class GameLauncher(private val library: Library, private val drivers: GpuDriverS
             intent.putExtra("cvar.vulkan_custom_driver_dir", it.dir.absolutePath)
                 .putExtra("cvar.vulkan_custom_driver_name", it.libraryName)
         }
+        drivers.environmentFor(game.key).takeUnless { it.isEmpty }?.let {
+            intent.putExtra("cvar.kiwi_vulkan_driver_env", it.toString())
+        }
         activity.startActivity(intent)
         return true
     }

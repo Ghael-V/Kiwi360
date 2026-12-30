@@ -128,6 +128,25 @@
     <string name="driver_list_failed">Could not load the releases: %1$s</string>
     <string name="driver_no_releases">This repository has no driver packages</string>
     <string name="driver_prerelease">pre-release</string>
+    <string name="driver_env_title">Driver variables</string>
+    <string name="driver_env_none">None</string>
+    <string name="driver_env_add">Add a variable</string>
+    <string name="driver_env_remove">Press A to remove it</string>
+    <string name="driver_env_clear">Remove them all</string>
+    <string name="driver_env_follow">Use the same as every game</string>
+    <string name="driver_env_follows_default">As in GPU driver · %1$s</string>
+    <string name="driver_env_note">Options the driver reads when a game starts. Only Turnip drivers (Lemon-Ade among them) know them.</string>
+    <string name="driver_env_note_follows">This game uses the variables of every game. Changing one gives it its own.</string>
+    <string name="driver_env_note_own">This game has its own variables.</string>
+    <string name="driver_env_rules">NAME=VALUE, for example TU_DEBUG=nolrz. Replaces the one with the same name.</string>
+    <string name="driver_env_invalid">Write it as NAME=VALUE, without “;”</string>
+    <string name="driver_env_tu_sysmem">Renders straight to memory. Already the case on Adreno 8xx</string>
+    <string name="driver_env_tu_gmem">Renders in tiles. Can hang the GPU on Adreno 8xx</string>
+    <string name="driver_env_tu_noubwc">No image compression: for wrong colors or blocks</string>
+    <string name="driver_env_tu_nolrz">No early depth test: for missing or flickering objects</string>
+    <string name="driver_env_tu_nobin">No binning: for missing geometry in tiles</string>
+    <string name="driver_env_tu_flushall">Flushes every cache: slow, to find a glitch’s cause</string>
+    <string name="driver_env_tu_syncdraw">Waits after each draw: very slow, to find a glitch’s cause</string>
     <string name="menu_title">Game menu</string>
     <string name="menu_kept_hint">Changes apply now and are kept for this game.</string>
     <string name="menu_resume">Resume</string>

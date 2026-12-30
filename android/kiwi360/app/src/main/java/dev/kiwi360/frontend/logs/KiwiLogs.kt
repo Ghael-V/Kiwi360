@@ -198,6 +198,10 @@ object KiwiLogs {
         }
         sessionDriver?.let { appendLine("GPU driver (this game): $it") }
         if (drivers == null) return
+        appendLine("GPU driver variables (default): ${drivers.defaultEnvironment.toString().ifEmpty { "none" }}")
+        drivers.gameEnvironments().entries.sortedBy { it.key }.forEach { (key, environment) ->
+            appendLine("GPU driver variables ($key): ${environment.toString().ifEmpty { "none" }}")
+        }
         val overrides = drivers.gameOverrides()
         if (overrides.isEmpty()) {
             appendLine("Per-game drivers: none")

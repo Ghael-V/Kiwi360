@@ -43,10 +43,10 @@ private val GAP = 5.dp
 /**
  * A text entry for a gamepad: a key grid navigated with the d-pad, plus
  * shortcuts (X delete, Y space, LB shift, Start accept). A hardware keyboard
- * and touch work too.
+ * and touch work too. [symbols] adds a row of keys the shift doesn't change.
  */
 @Composable
-fun OnScreenKeyboard(initial: String, maxLength: Int, onAccept: (String) -> Unit) {
+fun OnScreenKeyboard(initial: String, maxLength: Int, symbols: String = "", onAccept: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
     var shift by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -103,6 +103,11 @@ fun OnScreenKeyboard(initial: String, maxLength: Int, onAccept: (String) -> Unit
                     val label = if (shift) c.uppercase() else c.toString()
                     Key(label, KEY_W, focusRequester = if (rowIndex == 0 && index == 0) first else null) { type(label) }
                 }
+            }
+        }
+        if (symbols.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                symbols.forEach { c -> Key(c.toString(), KEY_W) { type(c.toString()) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {

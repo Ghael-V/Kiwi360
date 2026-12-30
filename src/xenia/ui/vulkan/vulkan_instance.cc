@@ -74,9 +74,9 @@ DEFINE_bool(
     "Vulkan");
 
 DEFINE_string(kiwi_vulkan_driver_env, "",
-              "Kiwi360 debugging: environment variables set before the Vulkan "
-              "driver is loaded, as NAME=VALUE pairs separated by ';' (for "
-              "example TU_DEBUG=sysmem for a Turnip driver).",
+              "Environment variables set before the Vulkan driver is loaded, as "
+              "NAME=VALUE pairs separated by ';' (for example TU_DEBUG=nolrz "
+              "for a Turnip driver). Set by the app's driver variables.",
               "Vulkan");
 
 DEFINE_int32(
@@ -104,6 +104,13 @@ static bool KiwiTurnipSysmemWanted() {
   }
   if (cvars::kiwi_turnip_sysmem > 0) {
     return true;
+  }
+  // Asked for tiles through kiwi_vulkan_driver_env: Turnip would take sysmem
+  // over them.
+  const char* tu_debug = getenv("TU_DEBUG");
+  if (tu_debug && ("," + std::string(tu_debug) + ",").find(",gmem,") !=
+                      std::string::npos) {
+    return false;
   }
   char model[64] = {};
   if (FILE* file = fopen("/sys/class/kgsl/kgsl-3d0/gpu_model", "r")) {

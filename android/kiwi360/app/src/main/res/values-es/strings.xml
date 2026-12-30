@@ -128,6 +128,25 @@
     <string name="driver_list_failed">No se han podido cargar las versiones: %1$s</string>
     <string name="driver_no_releases">Este repositorio no tiene paquetes de driver</string>
     <string name="driver_prerelease">prerrelease</string>
+    <string name="driver_env_title">Variables del driver</string>
+    <string name="driver_env_none">Ninguna</string>
+    <string name="driver_env_add">Añadir una variable</string>
+    <string name="driver_env_remove">Pulsa A para quitarla</string>
+    <string name="driver_env_clear">Quitarlas todas</string>
+    <string name="driver_env_follow">Usar las mismas que todos los juegos</string>
+    <string name="driver_env_follows_default">Como en Driver de GPU · %1$s</string>
+    <string name="driver_env_note">Opciones que el driver lee al arrancar un juego. Solo las entienden los Turnip, como Lemon-Ade.</string>
+    <string name="driver_env_note_follows">Este juego usa las variables de todos los juegos. Si cambias una, tendrá las suyas.</string>
+    <string name="driver_env_note_own">Este juego tiene sus propias variables.</string>
+    <string name="driver_env_rules">NOMBRE=VALOR, por ejemplo TU_DEBUG=nolrz. Sustituye a la que tenga el mismo nombre.</string>
+    <string name="driver_env_invalid">Escríbela como NOMBRE=VALOR, sin «;»</string>
+    <string name="driver_env_tu_sysmem">Dibuja directamente en memoria. En Adreno 8xx ya es así</string>
+    <string name="driver_env_tu_gmem">Dibuja por bloques. Puede colgar la GPU en Adreno 8xx</string>
+    <string name="driver_env_tu_noubwc">Sin compresión de imagen: para colores o bloques erróneos</string>
+    <string name="driver_env_tu_nolrz">Sin descarte previo por profundidad: para objetos que faltan o parpadean</string>
+    <string name="driver_env_tu_nobin">Sin reparto por bloques: para geometría que falta</string>
+    <string name="driver_env_tu_flushall">Vacía todas las cachés: lento, para buscar la causa de un fallo</string>
+    <string name="driver_env_tu_syncdraw">Espera tras cada dibujo: muy lento, para buscar la causa de un fallo</string>
     <string name="menu_title">Menú del juego</string>
     <string name="menu_kept_hint">Los cambios se aplican al momento y se guardan para este juego.</string>
     <string name="menu_resume">Continuar</string>

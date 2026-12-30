@@ -91,6 +91,33 @@ class GpuDriverStore(context: Context) {
         }
     }
 
+    /** The variables the driver starts with in every game that doesn't have its own. */
+    var defaultEnvironment: DriverEnvironment
+        get() = DriverEnvironment.parse(prefs.getString(KEY_ENVIRONMENT, "") ?: "")
+        set(value) = prefs.edit().putString(KEY_ENVIRONMENT, value.toString()).apply()
+
+    /** A game's own variables, possibly none; null follows [defaultEnvironment]. */
+    fun gameEnvironment(gameKey: String): DriverEnvironment? =
+        prefs.getString(KEY_GAME_ENVIRONMENT_PREFIX + gameKey, null)?.let { DriverEnvironment.parse(it) }
+
+    fun setGameEnvironment(gameKey: String, value: DriverEnvironment?) {
+        prefs.edit().apply {
+            if (value == null) remove(KEY_GAME_ENVIRONMENT_PREFIX + gameKey)
+            else putString(KEY_GAME_ENVIRONMENT_PREFIX + gameKey, value.toString())
+        }.apply()
+    }
+
+    /** The variables a game boots with; with no game, the default ones. */
+    fun environmentFor(gameKey: String?): DriverEnvironment =
+        gameKey?.let { gameEnvironment(it) } ?: defaultEnvironment
+
+    /** Every game with its own variables. */
+    fun gameEnvironments(): Map<String, DriverEnvironment> =
+        prefs.all.mapNotNull { (key, value) ->
+            if (!key.startsWith(KEY_GAME_ENVIRONMENT_PREFIX) || value !is String) null
+            else key.removePrefix(KEY_GAME_ENVIRONMENT_PREFIX) to DriverEnvironment.parse(value)
+        }.toMap()
+
     /** Every game with its own driver choice: game key to [gameDriverId]'s value. */
     fun gameOverrides(): Map<String, String> =
         prefs.all.mapNotNull { (key, value) ->
@@ -293,6 +320,12 @@ class GpuDriverStore(context: Context) {
 
     companion object {
         const val SYSTEM = "system"
+
+        /** Whether custom drivers, and so their variables, are for this device's GPU. */
+        val hasDriverVariables: Boolean by lazy { File(KGSL_DEVICE).exists() }
+
+        private const val KEY_ENVIRONMENT = "environment"
+        private const val KEY_GAME_ENVIRONMENT_PREFIX = "environment:"
         private const val KEY_DEFAULT = "default"
         private const val KEY_GAME_PREFIX = "game:"
         private const val KEY_BUNDLED_PREFIX = "bundled:"

@@ -37,6 +37,7 @@ import dev.kiwi360.frontend.drivers.DriverAsset
 import dev.kiwi360.frontend.drivers.DriverDownloader
 import dev.kiwi360.frontend.drivers.DriverRelease
 import dev.kiwi360.frontend.drivers.GpuDriver
+import dev.kiwi360.frontend.drivers.GpuDriverStore
 import dev.kiwi360.frontend.drivers.userText
 import jp.xenia.emulator.R
 import kotlinx.coroutines.CancellationException
@@ -117,6 +118,10 @@ internal fun DriversScreen(state: AppState) {
                     state.drivers.defaultDriverId = driver.id
                     state.driverRevision++
                 }
+            }
+            if (GpuDriverStore.hasDriverVariables) item {
+                val environment = remember(state.driverRevision) { state.drivers.defaultEnvironment }
+                DriverEnvTile(driverEnvSummary(environment), !environment.isEmpty) { state.screen = Screen.DriverEnv(null) }
             }
             item {
                 MetroTile(620.dp, 52.dp, Kiwi.Green, { state.screen = Screen.DriverRepos }) {

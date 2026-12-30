@@ -159,6 +159,13 @@ sealed interface Screen {
     data object Drivers : Screen
     data object DriverRepos : Screen
     data class DriverReleases(val repo: Int) : Screen
+
+    /**
+     * The variables the GPU driver starts with: [key] null edits the ones for every game
+     * (Back returns to the drivers), else that game's own (Back returns to its options).
+     * [adding] is the keyboard to type another one.
+     */
+    data class DriverEnv(val key: String?, val fromDetail: Boolean = true, val adding: Boolean = false) : Screen
     /** A title's achievements; Back returns to its detail if it came from there. */
     data class Achievements(val titleId: Long, val fromDetail: Boolean) : Screen
     /** Installed content: delete it or move it to the SD card. */
@@ -241,6 +248,18 @@ fun KiwiApp(state: AppState, onLaunch: (Game, GameFile) -> Unit) {
             Screen.Drivers -> DriversScreen(state)
             Screen.DriverRepos -> DriverReposScreen(state)
             is Screen.DriverReleases -> DriverReleasesScreen(state, screen.repo)
+            is Screen.DriverEnv -> {
+                val game = screen.key?.let { key -> state.games.firstOrNull { it.key == key } }
+                if (screen.key != null && game == null) {
+                    LaunchedEffect(Unit) { state.screen = Screen.Dashboard }
+                } else if (screen.adding) {
+                    DriverEnvTextScreen(state, game) { state.screen = screen.copy(adding = false) }
+                } else {
+                    DriverEnvScreen(state, game, { state.screen = screen.copy(adding = true) }) {
+                        state.screen = if (game == null) Screen.Drivers else Screen.GameOptions(game.key, screen.fromDetail)
+                    }
+                }
+            }
             is Screen.Achievements -> AchievementsScreen(state, screen.titleId, screen.fromDetail)
             Screen.Content -> ContentScreen(state)
             Screen.Xbox -> XboxScreen(state)
@@ -1106,6 +1125,13 @@ private fun GameOptionsScreen(state: AppState, game: Game, fromDetail: Boolean) 
                     }
                 }
             }
+            if (GpuDriverStore.hasDriverVariables) item {
+                val own = remember(revision, state.driverRevision) { state.drivers.gameEnvironment(game.key) }
+                val summary = driverEnvSummary(state.drivers.environmentFor(game.key))
+                DriverEnvTile(
+                    if (own == null) stringResource(R.string.driver_env_follows_default, summary) else summary, own != null,
+                ) { state.screen = Screen.DriverEnv(game.key, fromDetail) }
+            }
             item {
                 // Image effects: the game's own chain, else the one for every game.
                 val own = remember(revision) { PostEffectsStore.game(context, game.key) }
@@ -1172,6 +1198,7 @@ private fun GameOptionsScreen(state: AppState, game: Game, fromDetail: Boolean) 
                     onClick = {
                         GameOption.entries.forEach { state.library.setGameOption(game.key, it, "") }
                         state.drivers.setGameDriverId(game.key, "")
+                        state.drivers.setGameEnvironment(game.key, null)
                         // Nothing of an AI change is left to undo.
                         AiConfigStore.forget(context, game.key)
                         // And what the in-game menu kept for it.
