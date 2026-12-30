@@ -10,12 +10,17 @@
 #include "xenia/memory.h"
 
 #include "xenia/kiwi_guest_ram.h"
+#include "xenia/kiwi_watch_relief.h"
 #if XE_PLATFORM_ANDROID
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstring>
 #include <random>
@@ -105,6 +110,36 @@ uint32_t get_page_count(uint32_t value, uint32_t page_size) {
  */
 
 static Memory* active_memory_ = nullptr;
+// Kiwi360: held by other threads while they use active_memory_.
+static std::mutex kiwi_active_memory_mutex;
+
+#if XE_PLATFORM_ANDROID
+// Kiwi360: past the limit of mappings even the mmap that joins some fails, so
+// some are held to give back first. Changing them in place never needs more:
+// they are whole mappings, and the pages around them stay inaccessible.
+static void KiwiHoldSpareMappings(bool hold) {
+  constexpr size_t kPages = 129;
+  static uint8_t* pages = nullptr;
+  const size_t page_size = xe::memory::page_size();
+  if (!pages) {
+    void* const area = mmap(nullptr, kPages * page_size, PROT_NONE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (area == MAP_FAILED) {
+      return;
+    }
+    pages = static_cast<uint8_t*>(area);
+  }
+  if (!hold) {
+    mprotect(pages, kPages * page_size, PROT_NONE);
+    return;
+  }
+  for (size_t i = 1; i < kPages; i += 2) {
+    if (mprotect(pages + i * page_size, page_size, PROT_READ)) {
+      return;
+    }
+  }
+}
+#endif
 
 // A file view can replace a POSIX reservation, so one holds the user mode
 // window.
@@ -176,12 +211,16 @@ Memory::Memory() {
   system_allocation_granularity_ =
       uint32_t(xe::memory::allocation_granularity());
   assert_zero(active_memory_);
+  std::lock_guard<std::mutex> lock(kiwi_active_memory_mutex);
   active_memory_ = this;
 }
 
 Memory::~Memory() {
   assert_true(active_memory_ == this);
-  active_memory_ = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(kiwi_active_memory_mutex);
+    active_memory_ = nullptr;
+  }
 
   // Uninstall the MMIO handler, as we won't be able to service more
   // requests.
@@ -251,6 +290,7 @@ bool Memory::Initialize() {
   if (const kiwi::GuestRamAllocation* gpu_ram = kiwi::GetOrCreateGpuGuestRam(
           kPhysicalFileSize + system_allocation_granularity_)) {
     physical_fd_ = gpu_ram->fd;
+    KiwiHoldSpareMappings(true);
   }
 #endif
 
@@ -1098,6 +1138,171 @@ void Memory::UnregisterPhysicalMemoryInvalidationCallback(
     }
   }
   delete entry;
+}
+
+std::atomic<bool> kiwi_watch_arm_failed{false};
+
+uint32_t KiwiCountWatchBoundaries() {
+  std::lock_guard<std::mutex> lock(kiwi_active_memory_mutex);
+  return active_memory_ ? active_memory_->KiwiCountWatchBoundaries() : 0;
+}
+
+uint32_t KiwiReleaseFragmentedWatches(uint32_t min_boundaries) {
+  std::lock_guard<std::mutex> lock(kiwi_active_memory_mutex);
+  return active_memory_
+             ? active_memory_->KiwiReleaseFragmentedWatches(min_boundaries)
+             : 0;
+}
+
+uint32_t KiwiJoinMappings() {
+  std::lock_guard<std::mutex> lock(kiwi_active_memory_mutex);
+  return active_memory_ ? active_memory_->KiwiJoinMappings() : 0;
+}
+
+uint32_t Memory::KiwiJoinMappings() {
+#if XE_PLATFORM_ANDROID
+  // Every protection of the views changes under this lock.
+  auto lock = global_critical_region_.Acquire();
+  struct stat physical_stat;
+  if (physical_fd_ < 0 || fstat(physical_fd_, &physical_stat)) {
+    return 0;
+  }
+  const int maps_fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (maps_fd < 0) {
+    return 0;
+  }
+  const uint64_t views_begin = reinterpret_cast<uint64_t>(virtual_membase_);
+  const uint64_t views_end =
+      reinterpret_cast<uint64_t>(physical_membase_) + kPhysicalFileSize;
+
+  struct Run {
+    uint64_t begin = 0;
+    uint64_t end = 0;
+    uint64_t offset = 0;
+    int protection = 0;
+    uint32_t mappings = 0;
+  } run;
+  uint32_t joined = 0;
+  bool failed = false;
+  KiwiHoldSpareMappings(false);
+  auto end_run = [&]() {
+    if (run.mappings > 1 && !failed) {
+      // Replaces them in one step: a thread that touches the pages meanwhile
+      // waits in the kernel. The pages are in place once this returns, as the
+      // exporter maps a dmabuf whole.
+      void* const address = reinterpret_cast<void*>(run.begin);
+      if (mmap(address, run.end - run.begin, run.protection,
+               MAP_SHARED | MAP_FIXED, physical_fd_,
+               off_t(run.offset)) == address) {
+        joined += run.mappings - 1;
+      } else {
+        failed = true;
+        XELOGE("Kiwi360 memory maps: joining {:X}-{:X} failed: {}", run.begin,
+               run.end, errno);
+      }
+    }
+    run = Run();
+  };
+
+  // May run in a signal handler, on a guest thread's stack: no allocations.
+  // Static, under the lock.
+  static char buffer[64 * 1024];
+  size_t buffered = 0;
+  bool past_views = false;
+  while (!past_views) {
+    const ssize_t length =
+        read(maps_fd, buffer + buffered, sizeof(buffer) - buffered);
+    if (length <= 0) {
+      break;
+    }
+    buffered += size_t(length);
+    char* line = buffer;
+    char* const data_end = buffer + buffered;
+    while (char* const line_end =
+               static_cast<char*>(memchr(line, '\n', data_end - line))) {
+      // begin-end rwxp offset major:minor inode path
+      *line_end = '\0';
+      char* cursor = line;
+      line = line_end + 1;
+      const uint64_t begin = std::strtoull(cursor, &cursor, 16);
+      if (begin >= views_end) {
+        past_views = true;
+        break;
+      }
+      if (begin < views_begin || *cursor != '-') {
+        continue;
+      }
+      const uint64_t end = std::strtoull(cursor + 1, &cursor, 16);
+      if (end > views_end || line_end - cursor < 6) {
+        continue;
+      }
+      const int protection = (cursor[1] == 'r' ? PROT_READ : 0) |
+                             (cursor[2] == 'w' ? PROT_WRITE : 0) |
+                             (cursor[3] == 'x' ? PROT_EXEC : 0);
+      const uint64_t offset = std::strtoull(cursor + 5, &cursor, 16);
+      std::strtoull(cursor, &cursor, 16);
+      if (*cursor != ':') {
+        continue;
+      }
+      std::strtoull(cursor + 1, &cursor, 16);
+      const uint64_t inode = std::strtoull(cursor, &cursor, 10);
+      if (inode != uint64_t(physical_stat.st_ino)) {
+        end_run();
+        continue;
+      }
+      if (run.mappings && begin == run.end && protection == run.protection &&
+          offset == run.offset + (run.end - run.begin)) {
+        run.end = end;
+        ++run.mappings;
+        continue;
+      }
+      end_run();
+      run = {begin, end, offset, protection, 1};
+    }
+    buffered = size_t(data_end - line);
+    std::memmove(buffer, line, buffered);
+  }
+  end_run();
+  close(maps_fd);
+  // Not when that would take the room the caller needs.
+  if (joined >= 1024) {
+    KiwiHoldSpareMappings(true);
+  }
+  return joined;
+#else
+  return 0;
+#endif
+}
+
+void Memory::KiwiSetGpuWrittenQuery(KiwiGpuWrittenQuery query, void* context) {
+  auto lock = global_critical_region_.Acquire();
+  kiwi_gpu_written_query_ = query;
+  kiwi_gpu_written_query_context_ = context;
+}
+
+uint32_t Memory::KiwiCountWatchBoundaries() {
+  auto lock = global_critical_region_.Acquire();
+  return heaps_.vA0000000.KiwiCountWatchBoundaries() +
+         heaps_.vC0000000.KiwiCountWatchBoundaries() +
+         heaps_.vE0000000.KiwiCountWatchBoundaries() +
+         heaps_.v7F000000.KiwiCountWatchBoundaries();
+}
+
+uint32_t Memory::KiwiReleaseFragmentedWatches(uint32_t min_boundaries) {
+  auto lock = global_critical_region_.Acquire();
+  // Without the query there is no telling which pages would lose data. The
+  // invalidation callbacks don't lead back here, but a guard is cheap.
+  if (!kiwi_gpu_written_query_ || kiwi_releasing_watches_) {
+    return 0;
+  }
+  kiwi_releasing_watches_ = true;
+  uint32_t released =
+      heaps_.vA0000000.KiwiReleaseFragmentedWatches(min_boundaries) +
+      heaps_.vC0000000.KiwiReleaseFragmentedWatches(min_boundaries) +
+      heaps_.vE0000000.KiwiReleaseFragmentedWatches(min_boundaries) +
+      heaps_.v7F000000.KiwiReleaseFragmentedWatches(min_boundaries);
+  kiwi_releasing_watches_ = false;
+  return released;
 }
 
 void* Memory::RegisterPhysicalMemoryReadCallback(
@@ -3695,7 +3900,6 @@ template <bool enable_invalidation_notifications, bool enable_data_providers>
 XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
     const uint32_t system_page_first, const uint32_t system_page_last,
     xe::memory::PageAccess protect_access) XE_RESTRICT {
-  uint8_t* protect_base = membase_ + heap_base_;
   uint32_t protect_system_page_first = UINT32_MAX;
 
   SystemPageFlagsBlock* XE_RESTRICT sys_page_flags = system_page_flags_.data();
@@ -3721,10 +3925,8 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
       }
       if ((armed & block_mask) == block_mask) {
         if (protect_system_page_first != UINT32_MAX) {
-          xe::memory::Protect(
-              protect_base + (protect_system_page_first << system_page_shift_),
-              (i - protect_system_page_first) << system_page_shift_,
-              protect_access);
+          KiwiProtect(protect_system_page_first, i - protect_system_page_first,
+                      protect_access);
           protect_system_page_first = UINT32_MAX;
         }
         i = block_last;
@@ -3802,22 +4004,149 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
       }
     } else {
       if (protect_system_page_first != UINT32_MAX) {
-        xe::memory::Protect(
-            protect_base + (protect_system_page_first << system_page_shift_),
-            (i - protect_system_page_first) << system_page_shift_,
-            protect_access);
+        KiwiProtect(protect_system_page_first, i - protect_system_page_first,
+                    protect_access);
         protect_system_page_first = UINT32_MAX;
       }
     }
   }
 
   if (protect_system_page_first != UINT32_MAX) {
-    xe::memory::Protect(
-        protect_base + (protect_system_page_first << system_page_shift_),
-        (system_page_last + 1 - protect_system_page_first)
-            << system_page_shift_,
-        protect_access);
+    KiwiProtect(protect_system_page_first,
+                system_page_last + 1 - protect_system_page_first,
+                protect_access);
   }
+}
+
+uint32_t PhysicalHeap::KiwiCountWatchBoundaries() const {
+  uint32_t count = 0;
+  for (const SystemPageFlagsBlock& block : system_page_flags_) {
+    const uint64_t watched = block.notify_on_invalidation;
+    const uint64_t read_watched = block.notify_on_read;
+    // The change between two blocks isn't counted.
+    count += uint32_t(std::popcount(((watched ^ (watched >> 1)) |
+                                     (read_watched ^ (read_watched >> 1))) &
+                                    (UINT64_MAX >> 1)));
+  }
+  return count;
+}
+
+uint32_t PhysicalHeap::KiwiReleaseFragmentedWatches(uint32_t min_boundaries) {
+  const uint32_t physical_address_offset = GetPhysicalAddress(heap_base_);
+  uint32_t released = 0;
+  // Pages in a row the guest may write to and nothing but a write watch
+  // protects. Those with no watch are writable already, so one call covers all.
+  uint32_t run_first = UINT32_MAX;
+  uint32_t run_watched = 0;
+  auto end_run = [&](uint32_t run_end) {
+    if (run_first == UINT32_MAX) {
+      return;
+    }
+    const uint32_t first = run_first;
+    run_first = UINT32_MAX;
+    if (!run_watched) {
+      return;
+    }
+    const uint32_t start =
+        xe::sat_sub(first << system_page_shift_, host_address_offset());
+    const uint32_t end =
+        std::min(xe::sat_sub(run_end << system_page_shift_,
+                             host_address_offset()),
+                 heap_size_);
+    if (start >= end ||
+        !xe::memory::Protect(
+            membase_ + heap_base_ + (size_t(first) << system_page_shift_),
+            size_t(run_end - first) << system_page_shift_,
+            xe::memory::PageAccess::kReadWrite)) {
+      return;
+    }
+    for (uint32_t i = first; i < run_end; ++i) {
+      system_page_flags_[i >> 6].notify_on_invalidation &=
+          ~(uint64_t(1) << (i & 63));
+    }
+    for (auto invalidation_callback :
+         memory_->physical_memory_invalidation_callbacks_) {
+      invalidation_callback->first(invalidation_callback->second,
+                                   start + physical_address_offset, end - start,
+                                   true);
+    }
+    released += run_watched;
+  };
+  for (uint32_t block_index = 0; block_index < system_page_flags_.size();
+       ++block_index) {
+    const SystemPageFlagsBlock block = system_page_flags_[block_index];
+    const uint64_t watched = block.notify_on_invalidation;
+    const uint32_t block_first = block_index << 6;
+    if (uint32_t(std::popcount((watched ^ (watched >> 1)) &
+                               (UINT64_MAX >> 1))) < min_boundaries) {
+      end_run(block_first);
+      continue;
+    }
+    const uint32_t block_end = std::min(block_first + 64, system_page_count_);
+    for (uint32_t i = block_first; i < block_end; ++i) {
+      const uint64_t bit = uint64_t(1) << (i & 63);
+      const uint32_t physical_address =
+          xe::sat_sub(i << system_page_shift_, host_address_offset()) +
+          physical_address_offset;
+      if ((block.notify_on_read & bit) ||
+          SystemPageGuestAccess(i) != xe::memory::PageAccess::kReadWrite ||
+          memory_->kiwi_gpu_written_query_(
+              memory_->kiwi_gpu_written_query_context_, physical_address)) {
+        end_run(i);
+        continue;
+      }
+      if (run_first == UINT32_MAX) {
+        run_first = i;
+        run_watched = 0;
+      }
+      run_watched += (watched & bit) ? 1 : 0;
+    }
+  }
+  end_run(system_page_count_);
+  return released;
+}
+
+void PhysicalHeap::KiwiProtect(uint32_t system_page_first,
+                               uint32_t system_page_count,
+                               xe::memory::PageAccess access) {
+  uint8_t* const address = membase_ + heap_base_ +
+                           (size_t(system_page_first) << system_page_shift_);
+  const size_t length = size_t(system_page_count) << system_page_shift_;
+  if (xe::memory::Protect(address, length, access)) {
+    return;
+  }
+  // The caller is setting watches, so none can be released here.
+  if (!memory_->KiwiJoinMappings() ||
+      !xe::memory::Protect(address, length, access)) {
+    kiwi_watch_arm_failed.store(true, std::memory_order_relaxed);
+  }
+}
+
+void PhysicalHeap::KiwiUnprotect(uint32_t system_page_first,
+                                 uint32_t system_page_count,
+                                 xe::memory::PageAccess access) {
+  uint8_t* const address = membase_ + heap_base_ +
+                           (size_t(system_page_first) << system_page_shift_);
+  const size_t length = size_t(system_page_count) << system_page_shift_;
+  if (xe::memory::Protect(address, length, access)) {
+    return;
+  }
+  // Left protected with its watch gone, the page would fault forever.
+  uint32_t joined = memory_->KiwiJoinMappings();
+  uint32_t released = 0;
+  bool unprotected = xe::memory::Protect(address, length, access);
+  for (uint32_t min_boundaries : {kKiwiFragmentedBlockBoundaries, 0u}) {
+    if (unprotected) {
+      break;
+    }
+    released += memory_->KiwiReleaseFragmentedWatches(min_boundaries);
+    joined += memory_->KiwiJoinMappings();
+    unprotected = xe::memory::Protect(address, length, access);
+  }
+  XELOGW(
+      "Kiwi360 memory maps: out of mappings, joined {} and released the "
+      "watches of {} pages, {}",
+      joined, released, unprotected ? "going on" : "still out of them");
 }
 
 void PhysicalHeap::ProvideReadWatchedPage(
@@ -3968,7 +4297,6 @@ bool PhysicalHeap::TriggerCallbacks(
     // read-only if it also has a write watch, otherwise restore the guest
     // protection. Then clear the read watch.
     if (unprotect) {
-      uint8_t* protect_base = membase_ + heap_base_;
       for (uint32_t i = system_page_first; i <= system_page_last; ++i) {
         uint64_t bit = uint64_t(1) << (i & 63);
         SystemPageFlagsBlock& flags = system_page_flags_[i >> 6];
@@ -3984,8 +4312,7 @@ bool PhysicalHeap::TriggerCallbacks(
         } else {
           target = guest_access;
         }
-        xe::memory::Protect(protect_base + (i << system_page_shift_),
-                            system_page_size_, target);
+        KiwiUnprotect(i, 1, target);
       }
     }
     for (uint32_t i = block_index_first; i <= block_index_last; ++i) {
@@ -4154,7 +4481,6 @@ bool PhysicalHeap::TriggerCallbacks(
 
   // Unprotect ranges that need unprotection.
   if (unprotect) {
-    uint8_t* protect_base = membase_ + heap_base_;
     uint32_t unprotect_system_page_first = UINT32_MAX;
     for (uint32_t i = system_page_first; i <= system_page_last; ++i) {
       // Check if need to allow writing to this page. Read-watched pages are
@@ -4174,21 +4500,17 @@ bool PhysicalHeap::TriggerCallbacks(
         }
       } else {
         if (unprotect_system_page_first != UINT32_MAX) {
-          xe::memory::Protect(
-              protect_base +
-                  (unprotect_system_page_first << system_page_shift_),
-              (i - unprotect_system_page_first) << system_page_shift_,
-              xe::memory::PageAccess::kReadWrite);
+          KiwiUnprotect(unprotect_system_page_first,
+                        i - unprotect_system_page_first,
+                        xe::memory::PageAccess::kReadWrite);
           unprotect_system_page_first = UINT32_MAX;
         }
       }
     }
     if (unprotect_system_page_first != UINT32_MAX) {
-      xe::memory::Protect(
-          protect_base + (unprotect_system_page_first << system_page_shift_),
-          (system_page_last + 1 - unprotect_system_page_first)
-              << system_page_shift_,
-          xe::memory::PageAccess::kReadWrite);
+      KiwiUnprotect(unprotect_system_page_first,
+                    system_page_last + 1 - unprotect_system_page_first,
+                    xe::memory::PageAccess::kReadWrite);
     }
   }
 

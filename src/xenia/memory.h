@@ -416,6 +416,10 @@ class PhysicalHeap : public BaseHeap {
 
   uint32_t GetPhysicalAddress(uint32_t address) const;
 
+  // Kiwi360: see xenia/kiwi_watch_relief.h. With the global lock held.
+  uint32_t KiwiCountWatchBoundaries() const;
+  uint32_t KiwiReleaseFragmentedWatches(uint32_t min_boundaries);
+
   // The 0-512mb heap every physical allocation is recorded in.
   BaseHeap* parent_heap() const { return parent_heap_; }
 
@@ -483,6 +487,13 @@ class PhysicalHeap : public BaseHeap {
   }
 
  protected:
+  // Kiwi360: protects pages for a new watch, or lets them be accessed again,
+  // making room when the process is out of mappings to split.
+  void KiwiProtect(uint32_t system_page_first, uint32_t system_page_count,
+                   xe::memory::PageAccess access);
+  void KiwiUnprotect(uint32_t system_page_first, uint32_t system_page_count,
+                     xe::memory::PageAccess access);
+
   VirtualHeap* parent_heap_;
 
   uint32_t system_page_size_;
@@ -677,6 +688,15 @@ class Memory {
   // Unregisters a physical memory invalidation callback previously added with
   // RegisterPhysicalMemoryInvalidationCallback.
   void UnregisterPhysicalMemoryInvalidationCallback(void* callback_handle);
+
+  // Kiwi360: see xenia/kiwi_watch_relief.h.
+  uint32_t KiwiCountWatchBoundaries();
+  uint32_t KiwiJoinMappings();
+  uint32_t KiwiReleaseFragmentedWatches(uint32_t min_boundaries);
+  // Whether the page at a physical address has data only the GPU has current,
+  // which invalidating it would lose. Null to clear.
+  typedef bool (*KiwiGpuWrittenQuery)(void* context, uint32_t physical_address);
+  void KiwiSetGpuWrittenQuery(KiwiGpuWrittenQuery query, void* context);
 
   // How a read-watched page is being accessed.
   enum class PhysicalAccess {
@@ -1164,6 +1184,9 @@ class Memory {
       physical_memory_invalidation_callbacks_;
   std::vector<std::pair<PhysicalMemoryReadCallback, void*>*>
       physical_memory_read_callbacks_;
+  KiwiGpuWrittenQuery kiwi_gpu_written_query_ = nullptr;
+  void* kiwi_gpu_written_query_context_ = nullptr;
+  bool kiwi_releasing_watches_ = false;
   // Held shared across read callbacks called without the global lock, so
   // unregistering waits for them to return.
   std::shared_mutex physical_memory_read_callback_calls_mutex_;

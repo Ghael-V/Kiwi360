@@ -288,6 +288,9 @@ class SharedMemory {
 
   unsigned num_system_page_flags_ = 0;
 
+  // Kiwi360: whether the page at the address has data written by the GPU.
+  static bool KiwiGpuWrittenQuery(void* context_ptr, uint32_t physical_address);
+
   static std::pair<uint32_t, uint32_t> MemoryInvalidationCallbackThunk(
       void* context_ptr, uint32_t physical_address_start, uint32_t length,
       bool exact_range);

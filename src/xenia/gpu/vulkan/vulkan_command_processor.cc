@@ -84,6 +84,13 @@ DEFINE_int32(kiwi_submit_when_gpu_idle, 2,
              " 2: Also between draws.",
              "Kiwi360");
 
+DEFINE_int32(kiwi_memory_map_relief_percent, 50,
+             "Join the memory mappings page watches have split when the process "
+             "uses this percentage of the ones Android allows, before running "
+             "out of them closes the app. If that isn't enough, the most "
+             "fragmented watches are released too. 0 never does.",
+             "Kiwi360");
+
 DEFINE_bool(kiwi_cache_texture_descriptor_sets, true,
             "Reuse texture and sampler descriptor sets with the same contents "
             "across draws and frames instead of writing new ones.",

@@ -49,6 +49,7 @@ bool SharedMemory::InitializeCommon() {
   memory_invalidation_callback_handle_ =
       memory_.RegisterPhysicalMemoryInvalidationCallback(
           MemoryInvalidationCallbackThunk, this);
+  memory_.KiwiSetGpuWrittenQuery(KiwiGpuWrittenQuery, this);
   return true;
 }
 
@@ -82,6 +83,7 @@ void SharedMemory::ShutdownCommon() {
   watch_range_pools_.clear();
 
   if (memory_invalidation_callback_handle_ != nullptr) {
+    memory_.KiwiSetGpuWrittenQuery(nullptr, nullptr);
     memory_.UnregisterPhysicalMemoryInvalidationCallback(
         memory_invalidation_callback_handle_);
     memory_invalidation_callback_handle_ = nullptr;
@@ -727,6 +729,18 @@ void SharedMemory::TryGetNextUploadRange(
       }
     }
   }
+}
+
+bool SharedMemory::KiwiGpuWrittenQuery(void* context_ptr,
+                                       uint32_t physical_address) {
+  // Called with the global critical region held.
+  const auto* shared_memory = reinterpret_cast<SharedMemory*>(context_ptr);
+  if (physical_address >= kBufferSize) {
+    return false;
+  }
+  const uint32_t page = physical_address >> shared_memory->page_size_log2_;
+  return (shared_memory->system_page_flags_valid_and_gpu_written_[page >> 6] &
+          (uint64_t(1) << (page & 63))) != 0;
 }
 
 std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallbackThunk(

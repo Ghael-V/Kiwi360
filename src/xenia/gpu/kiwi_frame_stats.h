@@ -28,8 +28,10 @@
 #include "xenia/base/cvar.h"
 #include "xenia/base/kiwi_cvar_set.h"
 #include "xenia/base/logging.h"
+#include "xenia/kiwi_watch_relief.h"
 
 DECLARE_bool(kiwi_auto_log_slow_frames);
+DECLARE_int32(kiwi_memory_map_relief_percent);
 
 namespace xe {
 namespace gpu {
@@ -122,7 +124,8 @@ struct KiwiKnobs {
 // Kiwi360: the process's memory mappings, logged every minute from a thread of
 // its own. Page watches split guest RAM into many mappings (three views each),
 // and at vm.max_map_count every further mmap fails - in the GPU driver's
-// malloc, the linker's TLS - which closes the app with no emulator error.
+// malloc, the linker's TLS - which closes the app with no emulator error. Past
+// kiwi_memory_map_relief_percent of it they are joined (kiwi_watch_relief.h).
 inline uint32_t KiwiCountLines(const char* path) {
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
@@ -155,18 +158,55 @@ inline void KiwiStartMappingWatch() {
       }
       close(fd);
     }
-    bool warned = false;
-    for (;;) {
-      std::this_thread::sleep_for(std::chrono::seconds(60));
-      uint32_t mappings = KiwiCountLines("/proc/self/maps");
-      XELOGI("Kiwi360 memory maps: {} of {}", mappings, limit);
-      if (!warned && mappings > limit / 10 * 8) {
-        warned = true;
-        XELOGW(
-            "Kiwi360 memory maps: {} of the {} the system allows - new "
-            "mappings fail at the limit and close the app",
-            mappings, limit);
+    // Counting them takes tens of milliseconds near the limit, so it's done
+    // more often only as it gets closer.
+    uint32_t next_count = 10;
+    uint32_t next_log = 60;
+    uint32_t next_relief = 0;
+    for (uint32_t second = 1;; ++second) {
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      const bool arm_failed =
+          kiwi_watch_arm_failed.exchange(false, std::memory_order_relaxed);
+      if (second < next_count && !arm_failed) {
+        continue;
       }
+      const uint32_t before = KiwiCountLines("/proc/self/maps");
+      const uint32_t watch_boundaries = KiwiCountWatchBoundaries();
+      if (second >= next_log) {
+        next_log = second + 60;
+        XELOGI("Kiwi360 memory maps: {} of {} ({} needed by page watches)",
+               before, limit, watch_boundaries);
+      }
+      const uint32_t relief_at =
+          uint32_t(uint64_t(limit) *
+                   std::clamp(cvars::kiwi_memory_map_relief_percent, 0, 100) /
+                   100);
+      next_count = second + (before > relief_at / 2 ? 2 : 10);
+      if (!relief_at ||
+          (!arm_failed && (before < relief_at || second < next_relief))) {
+        continue;
+      }
+      const auto start = std::chrono::steady_clock::now();
+      uint32_t joined = KiwiJoinMappings();
+      const auto join_time = std::chrono::steady_clock::now() - start;
+      uint32_t after = KiwiCountLines("/proc/self/maps");
+      uint32_t released = 0;
+      if (arm_failed || after >= relief_at) {
+        released = KiwiReleaseFragmentedWatches(
+            arm_failed ? 0 : kKiwiFragmentedBlockBoundaries);
+        joined += KiwiJoinMappings();
+        after = KiwiCountLines("/proc/self/maps");
+      }
+      XELOGW(
+          "Kiwi360 memory maps: {} of {} ({} needed by page watches), joined "
+          "{} (first pass {} ms) and released the watches of {} pages: {} now",
+          before, limit, watch_boundaries, joined,
+          std::chrono::duration_cast<std::chrono::milliseconds>(join_time)
+              .count(),
+          released, after);
+      // What is left may not be guest memory: don't go on reloading textures
+      // for nothing.
+      next_relief = second + (after >= relief_at ? 60 : 10);
     }
   }).detach();
 }
